@@ -434,5 +434,6 @@ app_include_js = [
     'quotation_general_customer_name.bundle.js',
     'quotation_subtotals_by_section.bundle.js',
     'quotation_title_row.bundle.js',
+    'opportunity_title_row.bundle.js',
     'purchase_order_list_extend.bundle.js',
 ]

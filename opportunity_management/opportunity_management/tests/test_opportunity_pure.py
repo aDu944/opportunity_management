@@ -133,6 +133,21 @@ class TestRowMapping(unittest.TestCase):
         self.assertNotIn("custom_deposit_pct", out)
         self.assertEqual((out["rate"], out["amount"]), (0, 0))
 
+    def test_title_row_maps_as_title_row(self):
+        out = P.map_parsed_row({
+            "item_code": "TITLE-ROW", "custom_is_title_row": 1, "custom_title_text": "Spare parts",
+            "item_name": "Spare parts", "description": "Spare parts", "qty": 1, "uom": "Nos",
+            "rate": 0, "amount": 0, "_is_title_row": True,
+        })
+        self.assertEqual(out["item_code"], "TITLE-ROW")
+        self.assertEqual(out["custom_is_title_row"], 1)
+        self.assertEqual(out["custom_title_text"], "Spare parts")
+        self.assertNotIn("_is_title_row", out)
+        self.assertEqual((out["rate"], out["amount"]), (0, 0))
+
+    def test_ordinary_row_takes_no_item_code(self):
+        self.assertNotIn("item_code", P.map_parsed_row(self.ROW))
+
     def test_missing_fields_dropped_and_defaults(self):
         out = P.map_parsed_row({"description": "x", "qty": 0}, has_field=lambda f: f != "description")
         self.assertNotIn("description", out)

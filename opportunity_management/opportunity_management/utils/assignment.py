@@ -183,6 +183,9 @@ def get_opportunity_items(doc):
     
     if doc.get("items"):
         for item in doc.items:
+            # A section heading is not a line anyone quotes.
+            if item.get("custom_is_title_row"):
+                continue
             items.append({
                 "item_code": item.item_code or "",
                 "item_name": item.item_name or item.item_code or "",

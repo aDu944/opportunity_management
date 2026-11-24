@@ -36,6 +36,9 @@ PARSED_ITEM_FIELDS = (
     "item_name", "description", "qty", "uom", "custom_part_number",
     "custom_manufacturer", "custom_tech_desc", "custom_customer_material_no",
     "custom_est_unit_weight_kg", "custom_hs_code", "custom_duty_rate_pct", "brand",
+    # A section heading arrives as item_code TITLE-ROW with these two set; an ordinary
+    # line has no item_code here and takes the field default (101).
+    "item_code", "custom_is_title_row", "custom_title_text",
 )
 # Copied even when 0 (a 0% duty is a real answer); the rest only when truthy.
 KEEP_ZERO = ("custom_duty_rate_pct", "qty")
