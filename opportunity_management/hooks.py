@@ -404,6 +404,8 @@ jinja = {
 # sees Late / On Time / Outside Zone / Check Out instead of just Off-Shift.
 doctype_list_js = {
     "Employee Checkin": "public/js/employee_checkin_list.js",
+    # Custom delivery/payment status as Frappe's own indicator (2026-11-25).
+    "Purchase Order": "public/js/purchase_order_list.js",
 }
 
 # ── WhatsApp Desk inbox assets (M3) ──────────────────────────────────────────
@@ -435,5 +437,5 @@ app_include_js = [
     'quotation_subtotals_by_section.bundle.js',
     'quotation_title_row.bundle.js',
     'opportunity_title_row.bundle.js',
-    'purchase_order_list_extend.bundle.js',
+    # purchase_order_list_extend.bundle.js retired 2026-11-25 -> doctype_list_js above
 ]

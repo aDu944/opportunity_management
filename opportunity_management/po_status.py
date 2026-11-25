@@ -12,8 +12,9 @@ State machine (custom_delivery_payment_status):
     100          | yes (all paid)      | Completed
     other        | any                 | In Progress
 
-Cancelled POs (docstatus=2) get no status (kept blank).
-Draft POs (docstatus=0) also blank — status only meaningful post-submit.
+Draft POs (docstatus=0) get "Draft" and cancelled ones (docstatus=2) "Cancelled".
+How each value is SHOWN (short label, colour, click-to-filter) lives in
+public/js/purchase_order_list.js.
 """
 from __future__ import annotations
 
@@ -208,25 +209,33 @@ def _bulk_update(po_names):
 
 # ─── Hook entry points ────────────────────────────────────────────────────────
 
+def _set_and_echo(doc):
+    """set_status writes the DB only; the doc going back to the open form still held the
+    old value, so right after Submit the header said "Draft" on a submitted PO until a
+    reload. Copied onto the doc too (2026-11-25)."""
+    set_status(doc.name)
+    doc.set(STATUS_FIELD, frappe.db.get_value("Purchase Order", doc.name, STATUS_FIELD))
+
+
 def on_po_submit(doc, method):
     """Purchase Order submitted → set initial status."""
-    set_status(doc.name)
+    _set_and_echo(doc)
 
 
 def on_po_after_insert(doc, method):
     """New Draft PO → set 'Draft' status."""
-    set_status(doc.name)
+    _set_and_echo(doc)
 
 
 def on_po_cancel(doc, method):
     """PO cancelled → mark 'Cancelled'."""
-    set_status(doc.name)
+    _set_and_echo(doc)
 
 
 def on_po_update_after_submit(doc, method):
     """Recompute when Close/Hold action changes built-in status on a
     submitted PO (or any post-submit edit)."""
-    set_status(doc.name)
+    _set_and_echo(doc)
 
 
 def on_purchase_receipt_change(doc, method):
