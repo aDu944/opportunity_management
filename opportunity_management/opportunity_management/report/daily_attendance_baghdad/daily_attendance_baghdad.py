@@ -14,6 +14,8 @@ import frappe
 from frappe import _
 from frappe.utils import getdate, get_time, time_diff_in_hours, format_time
 
+from opportunity_management.opportunity_management.shift_window import employee_afternoon_window
+
 
 # Default cutoff used when ESS Mobile Settings is missing values.
 _DEFAULT_EXPECTED_HOUR = 9
@@ -65,7 +67,10 @@ def execute(filters=None):
 			status, indicator = _("Absent"), "red"
 		else:
 			actual_minutes = in_time.hour * 60 + in_time.minute + (1 if in_time.second > 0 else 0)
-			if actual_minutes <= cutoff_minutes:
+			# An afternoon shift is late against its own start, not 9 AM.
+			w = employee_afternoon_window(emp_id, date)
+			emp_cutoff = (w["start_hour"] * 60 + w["start_minute"] + threshold_min) if w else cutoff_minutes
+			if actual_minutes <= emp_cutoff:
 				status, indicator = _("On Time"), "green"
 			else:
 				status, indicator = _("Late"), "orange"

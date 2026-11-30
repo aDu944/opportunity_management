@@ -115,7 +115,17 @@ def _clock_12h(hour: int, minute: int = 0) -> tuple:
 
 
 def _employees_missing_checkin():
-    """Active, non-exempt employees with a token who have no IN checkin today."""
+    """Active, non-exempt employees with a token who have no IN checkin today.
+    Staff on an afternoon shift are left out: these are the MORNING reminders,
+    and their check-in is not due yet (see shift_window)."""
+    from opportunity_management.opportunity_management.shift_window import (
+        employee_afternoon_window,
+    )
+    rows = _employees_missing_checkin_all()
+    return [r for r in rows if not employee_afternoon_window(r["employee"])]
+
+
+def _employees_missing_checkin_all():
     today = frappe.utils.today()
     return frappe.db.sql(
         """

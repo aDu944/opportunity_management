@@ -354,6 +354,16 @@ def before_checkin_insert(doc, method=None):
     if not t:
         return
     h = t.hour
+
+    # Staff on a shift that starts after the company window (e.g. Accounts
+    # 2-4 PM) punch within their own shift INSTEAD of the company window -
+    # see shift_window.
+    from opportunity_management.opportunity_management.shift_window import (
+        employee_afternoon_window,
+    )
+    w = employee_afternoon_window(doc.employee, t.date(), end_h)
+    if w:
+        start_h, end_h = w["open_hour"], w["end_hour"]
     if start_h <= h < end_h:
         return
 

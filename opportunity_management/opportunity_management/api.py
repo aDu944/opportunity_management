@@ -2286,7 +2286,7 @@ def get_mobile_config():
         except (TypeError, ValueError):
             return default
 
-    return {
+    cfg = {
         "app": {
             "min_app_version": s.get("min_app_version") or "1.0.0",
             "ios_update_url": (s.get("ios_update_url") or "").strip(),
@@ -2401,6 +2401,29 @@ def get_mobile_config():
             "verbose_logging_for_user_ids": s.get("verbose_logging_for_user_ids") or "",
         },
     }
+    _apply_shift_rules(cfg)
+    return cfg
+
+
+def _apply_shift_rules(cfg):
+    """A signed-in employee on an afternoon shift gets their shift's check-in
+    window and expected time in `rules` - the app hides Check in outside
+    `checkin_window_*` and judges lateness from `expected_checkin_hour`. The
+    app caches this config per login, so it is safe to vary it by user."""
+    from opportunity_management.opportunity_management.shift_window import (
+        employee_afternoon_window, employee_for_user,
+    )
+    rules = cfg.get("rules")
+    if not isinstance(rules, dict):
+        return
+    w = employee_afternoon_window(employee_for_user(frappe.session.user),
+                                  company_end_hour=rules.get("checkin_window_end_hour"))
+    if not w:
+        return
+    rules["checkin_window_start_hour"] = w["open_hour"]
+    rules["checkin_window_end_hour"] = w["end_hour"]
+    rules["expected_checkin_hour"] = w["start_hour"]
+    rules["late_checkin_cutoff_hour"] = w["end_hour"]
 
 
 def _messenger_inbox_enabled():
