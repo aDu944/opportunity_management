@@ -108,9 +108,15 @@ def voice_ogg_args(ffmpeg, source, out):
     that carries the source tags (a browser recording's
     `handler_name=Core Media Audio`) is rejected by Meta with 131053
     "on processing it is of type application/octet-stream" — proven by test
-    sends on 15 Nov 2026, same audio with and without the tags."""
+    sends on 15 Nov 2026, same audio with and without the tags.
+    `-avoid_negative_ts make_zero` is the second rule: a browser .webm whose
+    first packet sits a few samples before zero yields an Ogg with
+    start_time -0.000063, which Meta refuses with 131053 "Media file
+    scrutiny ... mediaEngineStatus: 0" (Ali Salam → Hallwan, 1 Dec 2026);
+    every delivered voice note starts at exactly 0."""
     return [
         ffmpeg, "-nostdin", "-y", "-i", source, "-vn", "-map_metadata", "-1",
+        "-avoid_negative_ts", "make_zero",
         "-c:a", "libopus", "-b:a", "32k", "-ac", "1", "-ar", "48000", out,
     ]
 
