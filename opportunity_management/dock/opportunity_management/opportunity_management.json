@@ -1,0 +1,24 @@
+{
+ "app": "opportunity_management",
+ "creation": "2026-12-02 12:00:00.000000",
+ "docstatus": 0,
+ "doctype": "Dock",
+ "idx": 0,
+ "items": [
+  {
+   "added": 0,
+   "hidden": 0,
+   "icon": "handshake-soft",
+   "link_to": "Opportunity Management",
+   "link_type": "Sidebar",
+   "title": "Opportunities"
+  }
+ ],
+ "modified": "2026-12-02 12:00:00.000000",
+ "modified_by": "Administrator",
+ "mount_on": "erpnext",
+ "name": "opportunity_management",
+ "owner": "Administrator",
+ "standard": 1,
+ "user": ""
+}
