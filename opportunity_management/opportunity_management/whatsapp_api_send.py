@@ -180,14 +180,16 @@ def send_voice(conversation, attachment, reply_to=None, duration=None):
 
         return _insert(conv, voice_fields(conv, attachment, duration), _("[voice note]"), reply_to)
     from opportunity_management.opportunity_management.whatsapp_audio import (
-        needs_transcode,
         to_voice_ogg,
     )
 
     source = _file_doc(attachment)
     ext = os.path.splitext(unquote(str(attachment)).split("?")[0])[1].lower()
     seconds = cint(duration) or None
-    send_url, playable, voice = attachment, None, needs_transcode(attachment)
+    # Every recording is re-encoded, an Ogg included: Meta's rules (no
+    # source tags, start time exactly 0) must hold whatever the source,
+    # and a resend of a refused .ogg must not go out byte-identical.
+    send_url, playable, voice = attachment, None, False
     if not voice:
         content, probed = to_voice_ogg(source.get_full_path())
         if content:
