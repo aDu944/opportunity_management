@@ -9,9 +9,6 @@ added. ConvRow / ThreadItem are the contract in plan §1.7; nothing else may
 hand-roll them.
 """
 
-import mimetypes
-import os
-
 import frappe
 from frappe import _
 from frappe.utils import get_datetime, now_datetime
@@ -20,6 +17,7 @@ from opportunity_management.opportunity_management import ad_referrals as AR
 from opportunity_management.opportunity_management import inbox_channels as IC
 from opportunity_management.opportunity_management import auto_menu_pure as AMP, whatsapp_flags as FL
 from opportunity_management.opportunity_management import inbox_sidebar as SB, whatsapp_chat_state as CS
+from opportunity_management.opportunity_management import whatsapp_media_names as NM
 from opportunity_management.opportunity_management.whatsapp_payloads import decorate_item
 from opportunity_management.opportunity_management.whatsapp_identity import (
     clean_username,
@@ -169,18 +167,8 @@ def _avatar_map(rows):
     return images
 
 
-# What the server's mime table may lack. `.ogg` is a WhatsApp voice note;
-# upstream can also build a name like `x.ogg; codecs=opus` from the mime.
-_MIME_FALLBACK = {".webp": "image/webp", ".ogg": "audio/ogg", ".oga": "audio/ogg",
-                  ".opus": "audio/ogg", ".m4a": "audio/mp4"}
-
-
-def _guess_mime(file_url):
-    if not file_url:
-        return ""
-    base = os.path.basename(str(file_url).split("?")[0].split(";")[0].strip())
-    guessed = mimetypes.guess_type(base)[0]
-    return guessed or _MIME_FALLBACK.get(os.path.splitext(base)[1].lower(), "")
+# Knows upstream's odd `<id>.<mime subtype>` suffixes (whatsapp_media_names).
+_guess_mime = NM.guess_mime
 
 
 # ── ConvRow ──────────────────────────────────────────────────────────────────
@@ -332,30 +320,37 @@ _THREAD_ITEM_BLANK = {
     "read": 1,
     "unread": False,
     "media_size": None,
+    "media_name": "",  # the File's real name (whatsapp_media_names.display_name)
     # The message's channel; "" on an internal note.
     "channel": "",
     "referral": None,  # the ad / post / link it came from (ad_referrals)
 }
 
 
-def _media_sizes(urls):
-    """{file_url: file_size} for a page of attachments — one query."""
+def _media_files(urls):
+    """{file_url: {"size", "name"}} for a page of attachments — one query.
+    Duplicate pictures share a URL: a real name beats upstream's."""
     wanted = sorted({u for u in urls if u})
     if not wanted:
         return {}
     try:
         rows = frappe.get_all(
-            "File", filters={"file_url": ["in", wanted]}, fields=["file_url", "file_size"],
+            "File", filters={"file_url": ["in", wanted]}, fields=["file_url", "file_size", "file_name"],
             limit_page_length=0,
         )
     except Exception:
         return {}
-    return {r["file_url"]: r["file_size"] for r in rows if r.get("file_size")}
+    out = {}
+    for r in rows:
+        url, seen = r["file_url"], out.get(r["file_url"])
+        if not seen or (NM.needs_name(seen["name"], url) and not NM.needs_name(r.get("file_name"), url)):
+            out[url] = {"size": r.get("file_size") or None, "name": r.get("file_name") or ""}
+    return out
 
 
-def message_item(row, reply_texts=None, sender_names=None, sizes=None):
+def message_item(row, reply_texts=None, sender_names=None, files=None):
     """Serialize a `WhatsApp Message` row (dict or Document) as a ThreadItem.
-    `sizes` is `_media_sizes()` for a page; without it one File lookup."""
+    `files` is `_media_files()` for a page; without it one File lookup."""
     item = dict(_THREAD_ITEM_BLANK)
     direction = "in" if (_g(row, "type", "") or "") == "Incoming" else "out"
     attach = _g(row, "attach") or None
@@ -405,9 +400,11 @@ def message_item(row, reply_texts=None, sender_names=None, sizes=None):
         }
     )
     if attach:
-        item["media_size"] = _int_or_none(
-            (sizes if sizes is not None else _media_sizes([attach])).get(attach)
-        )
+        f = (files if files is not None else _media_files([attach])).get(attach) or {}
+        item["media_size"] = _int_or_none(f.get("size"))
+        item["media_name"] = NM.display_name(f.get("name"), attach, item["media_mime"])
+        if item["media_mime"] in ("", "application/octet-stream"):
+            item["media_mime"] = _guess_mime(item["media_name"]) or item["media_mime"]
     # location / contact cards, options, voice flag, message-info times.
     decorate_item(item, lambda field: _g(row, field))
     if content_type == "audio":
@@ -436,6 +433,7 @@ def note_item(row, author_names=None):
             "author_name": (author_names or {}).get(author, author or ""),
             "media_url": attach,
             "media_mime": _guess_mime(attach),
+            "media_name": NM.display_name(None, attach) if attach else "",
             "media_private": 1 if attach and "/private/" in str(attach) else 0,
             "reactions": [],
             "referral": AR.public(_g(row, "referral")),
@@ -477,9 +475,9 @@ def thread_items(messages=None, notes=None):
     people = [_g(m, "custom_sent_by") for m in messages] + [_g(n, "author") for n in notes]
     names = _full_names(people)
 
-    sizes = _media_sizes([_g(m, "attach") for m in messages])
+    files = _media_files([_g(m, "attach") for m in messages])
     items = [
-        message_item(m, reply_texts=reply_texts, sender_names=names, sizes=sizes) for m in messages
+        message_item(m, reply_texts=reply_texts, sender_names=names, files=files) for m in messages
     ]
     items += [note_item(n, author_names=names) for n in notes]
     items.sort(key=lambda i: (i.get("creation") or "", str(i.get("id") or "")))

@@ -147,6 +147,7 @@ def _land(doc):
                 doc.custom_media_private = 1
         except Exception:
             frappe.log_error(frappe.get_traceback(), "WhatsApp inbox: media privatization failed")
+    _name_file(doc)
 
     conv = None
     try:
@@ -170,6 +171,19 @@ def _land(doc):
             )
     except Exception:
         frappe.log_error(frappe.get_traceback(), "WhatsApp inbox: voice transcode enqueue failed")
+
+
+def _name_file(message):
+    """The sender's file name instead of upstream's `<id>.<mime subtype>`
+    (whatsapp_media_names). Never raises."""
+    if (message.get("content_type") or "") not in ("document", "image", "video"):
+        return
+    try:
+        from opportunity_management.opportunity_management.whatsapp_media_names import apply_original_name
+
+        apply_original_name(message)
+    except Exception:
+        frappe.log_error(frappe.get_traceback(), "WhatsApp inbox: media file name failed")
 
 
 def _refresh_body(doc, conv):
@@ -220,15 +234,17 @@ def privatize_pending(limit=50):
             [MSG, "attach", "like", "/files/%"],
             [MSG, "custom_media_private", "=", 0],
         ],
-        fields=["name", "attach"],
+        fields=["name", "attach", "message_id", "content_type", "creation"],
         order_by="creation desc",
         limit_page_length=limit,
     )
     done = 0
     for row in rows:
         try:
-            if privatize_message_media(row["name"], row["attach"]):
+            new_url = privatize_message_media(row["name"], row["attach"])
+            if new_url:
                 done += 1
+                _name_file(dict(row, attach=new_url))
         except Exception:
             frappe.log_error(
                 frappe.get_traceback(), f"WhatsApp inbox: inbound privatize failed for {row['name']}"
