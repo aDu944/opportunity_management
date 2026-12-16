@@ -1125,9 +1125,16 @@ def notify_buyer_message_digest(
     dashboard_url,
     tenders_json,
     max_total_attachment_bytes=15 * 1024 * 1024,
+    opportunity_name=None,
 ):
     """Send a digest email of buyer clarification messages to every enabled
     User with `role_name`. Groups multiple tenders' messages into ONE email.
+
+    With `opportunity_name` (one tender, linked to an ERPNext Opportunity) the
+    email also goes to that Opportunity's responsible parties and their
+    department managers, is filed against the Opportunity (Opportunity
+    Notification Log), and each message is posted as a Comment on it so the
+    thread lives in ERPNext, not only in inboxes.
     Full message body is rendered (escaped, so buyers can't inject markup).
     Attachments are inlined via frappe.sendmail's `attachments` argument;
     total is capped (default 15MB) — overflow files still show in the
@@ -1161,18 +1168,26 @@ def notify_buyer_message_digest(
     if not total_messages:
         return {"ok": False, "reason": "no messages"}
 
-    recipients = frappe.db.sql_list("""
-        SELECT DISTINCT u.name FROM `tabUser` u
-        INNER JOIN `tabHas Role` hr ON hr.parent = u.name AND hr.parenttype = 'User'
-        WHERE u.enabled = 1 AND hr.role = %(role)s
-          AND u.name NOT IN ('Guest', 'Administrator')
-    """, {"role": role_name})
-    recipients = [r for r in (recipients or []) if r]
+    if opportunity_name and not frappe.db.exists("Opportunity", opportunity_name):
+        opportunity_name = None
+
+    recipients = []
+    if opportunity_name:
+        recipients = list(get_opportunity_notification_recipients(opportunity_name) or [])
+    if role_name:
+        role_users = frappe.db.sql_list("""
+            SELECT DISTINCT u.name FROM `tabUser` u
+            INNER JOIN `tabHas Role` hr ON hr.parent = u.name AND hr.parenttype = 'User'
+            WHERE u.enabled = 1 AND hr.role = %(role)s
+              AND u.name NOT IN ('Guest', 'Administrator')
+        """, {"role": role_name})
+        recipients += [r for r in (role_users or []) if r and r not in recipients]
+    recipients = [r for r in recipients if r]
     if not recipients:
         frappe.logger().warning(
-            f"notify_buyer_message_digest: no users with role {role_name!r}"
+            f"notify_buyer_message_digest: no recipients (role {role_name!r}, opportunity {opportunity_name!r})"
         )
-        return {"ok": False, "reason": f"no users with role {role_name}"}
+        return {"ok": False, "reason": "no recipients"}
 
     color = brand_color or "#0070f2"
 
@@ -1279,6 +1294,10 @@ def notify_buyer_message_digest(
     sendmail_kwargs = dict(recipients=recipients, sender=TENDER_HUB_SENDER, subject=subj, message=html, now=False)
     if email_attachments:
         sendmail_kwargs["attachments"] = email_attachments
+    if opportunity_name:
+        sendmail_kwargs["reference_doctype"] = "Opportunity"
+        sendmail_kwargs["reference_name"] = opportunity_name
+        _comment_messages_on_opportunity(opportunity_name, source_label, tenders)
     try:
         frappe.sendmail(**sendmail_kwargs)
         return {
@@ -1292,6 +1311,38 @@ def notify_buyer_message_digest(
             "Tender Hub Buyer Message Digest",
         )
         return {"ok": False, "error": str(e)[:300]}
+
+
+def _comment_messages_on_opportunity(opportunity_name, source_label, tenders):
+    """Post each portal message as a Comment on the Opportunity's timeline.
+    Best effort: a failed comment must never block the email."""
+    from frappe.utils import escape_html
+
+    for t in tenders:
+        for m in (t.get("messages") or []):
+            body = (m.get("body_text") or "").strip()
+            files = [a.get("filename") for a in (m.get("attachments") or []) if a.get("filename")]
+            content = (
+                "<p><b>" + escape_html(source_label or "Portal") + " message</b> from "
+                + escape_html(m.get("sender") or "buyer") + " · " + escape_html(m.get("sent") or "") + "</p>"
+                + ("<p>" + escape_html(body).replace("\n", "<br>") + "</p>" if body else "")
+                + ("<p>Attachments: " + escape_html(", ".join(files)) + "</p>" if files else "")
+            )
+            try:
+                frappe.get_doc({
+                    "doctype": "Comment",
+                    "comment_type": "Comment",
+                    "reference_doctype": "Opportunity",
+                    "reference_name": opportunity_name,
+                    "comment_email": "tender-bot@alkhora.com",
+                    "comment_by": "Tender Hub",
+                    "content": content,
+                }).insert(ignore_permissions=True)
+            except Exception as e:
+                frappe.log_error(
+                    f"Tender Hub comment on {opportunity_name} failed: {e}",
+                    "Tender Hub Buyer Message Digest",
+                )
 
 
 # ---------------------------------------------------------------------------
