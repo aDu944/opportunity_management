@@ -13,7 +13,10 @@ two people counts once for each; `total` counts each item once.
 """
 
 import frappe
-from frappe.utils import getdate, nowdate
+from frappe.utils import cint, getdate, nowdate
+
+# Also callable over the API (Tender Hub's dashboard, as tender-bot), by these roles only.
+ALLOWED_ROLES = ("System Manager", "O&G Manager", "Management")
 
 SOON_DAYS = 7
 
@@ -64,18 +67,22 @@ def _opportunities(department):
     }
 
 
-def _shop():
+def _shop(department=None):
+    """Open shop requests per person assigned. With `department`, only that department's
+    people count, and `total` is the requests assigned to at least one of them."""
     from opportunity_management.opportunity_management import shop_requests as S
 
     out = {"enabled": S.enabled(), "total": 0, "unassigned": 0, "people": []}
     if not out["enabled"]:
         return out
-    rows = S.team_rows(None, False)
+    rows = S.team_rows(department, False) if department else S.team_rows(None, False)
     out["total"] = len(rows)
     counts = {}
     for row in rows:
         days = row.get("days_remaining")
         assignees = [a for a in row.get("assignees") or [] if a.get("user") or a.get("employee")]
+        if department:
+            assignees = [a for a in assignees if a.get("department") == department]
         if not assignees:
             out["unassigned"] += 1
             continue
@@ -94,10 +101,14 @@ def _shop():
     return out
 
 
-def team_counts(department="Oil & Gas - AK"):
+@frappe.whitelist()
+def team_counts(department="Oil & Gas - AK", shop_department_only=0):
+    """shop_department_only=1: the shop row counts only `department`'s people (Tender Hub,
+    O&G only - Ahmed, 2026-12-17). Default 0 keeps every assignee (the desktop widget)."""
+    frappe.only_for(ALLOWED_ROLES)
     return {
         "department": department,
         "date": str(getdate(nowdate())),
         "opportunities": _opportunities(department),
-        "shop": _shop(),
+        "shop": _shop(department if cint(shop_department_only) else None),
     }
