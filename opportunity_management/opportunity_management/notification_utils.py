@@ -179,7 +179,10 @@ def _erp_file_link(opportunity_name, a):
                 "file_url", order_by="creation desc",
             )
             if url:
-                return frappe.utils.get_url(url)
+                # "Q&A 14.12.2026 - RFx ….rar": a raw space or & breaks the link in most mail clients.
+                from urllib.parse import quote
+
+                return frappe.utils.get_url(quote(url, safe="/"))
     except Exception:
         pass
     return None
