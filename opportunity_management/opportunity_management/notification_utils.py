@@ -136,6 +136,40 @@ def notification_reply_to(to):
     return ", ".join(to) if to else None
 
 
+def tender_hub_to_cc(opportunity_name=None, watchers=None):
+    """(to, cc) for a Tender Hub alert: ONE email that every reader sees addressed.
+
+    On a linked Opportunity: its responsible parties in To; their department managers
+    and the `watchers` (e.g. every O&G Manager) in Cc. With no Opportunity, or no
+    responsible party on it, everyone goes in To. Send with expose_recipients="header",
+    or Frappe rewrites To to just the reader and each person gets what looks like a
+    private copy (Ahmed, 2026-12-17: "1 email with To and Cc").
+    """
+    to, cc = [], []
+    if opportunity_name and frappe.db.exists("Opportunity", opportunity_name):
+        to, cc = split_opportunity_recipients(frappe.get_doc("Opportunity", opportunity_name))
+    seen = {e.lower() for e in to + cc}
+    for e in watchers or []:
+        e = (e or "").strip()
+        if e and "@" in e and e.lower() not in seen and e.lower() != NOTIFICATION_MAILBOX.lower():
+            seen.add(e.lower())
+            cc.append(e)
+    if not to:
+        to, cc = cc, []
+    return to, cc
+
+
+def _role_users(role_name):
+    if not role_name:
+        return []
+    return frappe.db.sql_list("""
+        SELECT DISTINCT u.name FROM `tabUser` u
+        INNER JOIN `tabHas Role` hr ON hr.parent = u.name AND hr.parenttype = 'User'
+        WHERE u.enabled = 1 AND hr.role = %(role)s
+          AND u.name NOT IN ('Guest', 'Administrator')
+    """, {"role": role_name}) or []
+
+
 def get_opportunity_notification_recipients(opportunity_name):
     """
     Get all recipients for opportunity notifications:
@@ -441,6 +475,7 @@ def send_closing_date_extended_notification(doc, method=None):
         frappe.sendmail(
             recipients=to or cc,
             cc=cc if to else None,
+            expose_recipients="header",
             reply_to=notification_reply_to(to or cc),
             subject=subject,
             message=message,
@@ -646,24 +681,16 @@ def notify_new_message(
     if not messages:
         return {"ok": False, "reason": "no messages"}
 
-    # Base set: responsible parties + dept managers (per existing helper).
-    recipients = list(get_opportunity_notification_recipients(opportunity_name) or [])
-    # Plus: every enabled User with the O&G Manager role (Tender Hub policy:
-    # all O&G managers should be aware of every message on a tender, regardless
+    # To: responsible parties. Cc: their department managers + every O&G Manager
+    # (Tender Hub policy: all O&G managers see every message on a tender, regardless
     # of doc.owner — particularly important for opps created via the API user).
     try:
-        og_managers = frappe.db.sql_list('''
-            SELECT DISTINCT u.name FROM `tabUser` u
-            INNER JOIN `tabHas Role` hr ON hr.parent = u.name AND hr.parenttype = 'User'
-            WHERE u.enabled = 1 AND hr.role = 'O&G Manager'
-              AND u.name NOT IN ('Guest', 'Administrator')
-        ''')
-        for m in (og_managers or []):
-            if m and m not in recipients:
-                recipients.append(m)
+        og_managers = _role_users("O&G Manager")
     except Exception as e:
+        og_managers = []
         frappe.logger().warning(f'notify_new_message O&G role lookup failed: {e}')
-    recipients = [r for r in (recipients or []) if r]
+    to, cc = tender_hub_to_cc(opportunity_name, og_managers)
+    recipients = to + cc
     if not recipients:
         frappe.logger().warning(
             f"notify_new_message {opportunity_name}: no recipients resolved"
@@ -733,7 +760,10 @@ def notify_new_message(
 
     try:
         frappe.sendmail(
-            recipients=recipients,
+            recipients=to,
+            cc=cc or None,
+            expose_recipients="header",
+            reply_to=notification_reply_to(to),
             sender=TENDER_HUB_SENDER,
             subject=subj,
             message=html,
@@ -917,6 +947,7 @@ def notify_new_tenders(
     try:
         frappe.sendmail(
             recipients=recipients,
+            expose_recipients="header",   # one email everyone sees addressed, not a copy each
             sender=TENDER_HUB_SENDER,
             subject=subj,
             message=html,
@@ -1171,18 +1202,8 @@ def notify_buyer_message_digest(
     if opportunity_name and not frappe.db.exists("Opportunity", opportunity_name):
         opportunity_name = None
 
-    recipients = []
-    if opportunity_name:
-        recipients = list(get_opportunity_notification_recipients(opportunity_name) or [])
-    if role_name:
-        role_users = frappe.db.sql_list("""
-            SELECT DISTINCT u.name FROM `tabUser` u
-            INNER JOIN `tabHas Role` hr ON hr.parent = u.name AND hr.parenttype = 'User'
-            WHERE u.enabled = 1 AND hr.role = %(role)s
-              AND u.name NOT IN ('Guest', 'Administrator')
-        """, {"role": role_name})
-        recipients += [r for r in (role_users or []) if r and r not in recipients]
-    recipients = [r for r in recipients if r]
+    to, cc = tender_hub_to_cc(opportunity_name, _role_users(role_name))
+    recipients = to + cc
     if not recipients:
         frappe.logger().warning(
             f"notify_buyer_message_digest: no recipients (role {role_name!r}, opportunity {opportunity_name!r})"
@@ -1291,7 +1312,9 @@ def notify_buyer_message_digest(
         '<span style="color:#9ca3af;">— ALKHORA Tender Hub · sent from <a href="https://tender.alkhora.com" style="color:#6b7280;">tender.alkhora.com</a></span>'
         '</td></tr></table></td></tr></table></body></html>'
     )
-    sendmail_kwargs = dict(recipients=recipients, sender=TENDER_HUB_SENDER, subject=subj, message=html, now=False)
+    sendmail_kwargs = dict(recipients=to, cc=cc or None, expose_recipients="header",
+                           reply_to=notification_reply_to(to) if opportunity_name else None,
+                           sender=TENDER_HUB_SENDER, subject=subj, message=html, now=False)
     if email_attachments:
         sendmail_kwargs["attachments"] = email_attachments
     if opportunity_name:
