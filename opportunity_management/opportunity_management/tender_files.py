@@ -31,10 +31,34 @@ def clean_filename(name: str) -> str:
 	return name[:140]
 
 
+def _stored_hashes(data: bytes, filename: str) -> list:
+	"""Every content_hash this file can have once Frappe stores it.
+
+	Frappe strips EXIF from JPEGs before hashing (System Settings
+	strip_exif_metadata_from_uploaded_images), so the raw bytes' md5 alone never
+	matches a JPEG already on the document - that duplicated two INQ-667 photos.
+	"""
+	import mimetypes
+
+	hashes = [hashlib.md5(data).hexdigest()]
+	if mimetypes.guess_type(filename)[0] == "image/jpeg" and frappe.get_system_settings(
+		"strip_exif_metadata_from_uploaded_images"
+	):
+		try:
+			from frappe.utils.image import strip_exif_data
+
+			hashes.append(hashlib.md5(strip_exif_data(data, "image/jpeg")).hexdigest())
+		except Exception:
+			pass
+	return hashes
+
+
 @frappe.whitelist(methods=["POST"])
-def attach_tender_file(opportunity, filename, content_base64):
+def attach_tender_file(opportunity, filename, content_base64=None):
 	"""Attach one file to an Opportunity unless the same content is already on it.
 
+	The file comes as a multipart part named "file" (preferred: base64 inflates a
+	19.7 MB .rar past Frappe's 25 MB request limit) or as content_base64.
 	Returns {"ok": True, "state": "attached" | "exists", "file_name": ...} or
 	{"ok": False, "reason": ...}. Idempotent by content, so a re-run, or a file someone
 	already attached by hand, never makes a duplicate.
@@ -44,19 +68,25 @@ def attach_tender_file(opportunity, filename, content_base64):
 	if not frappe.has_permission("Opportunity", "write", opportunity):
 		# write, not read: every desk user carries Guest, which reads more than it looks.
 		frappe.throw(frappe._("Not permitted"), frappe.PermissionError)
-	if len(content_base64 or "") > _MAX_BYTES * 4 // 3 + 4:
-		return {"ok": False, "reason": "too big"}
-	try:
-		data = base64.b64decode(content_base64 or "", validate=True)
-	except Exception:
-		return {"ok": False, "reason": "bad base64"}
+	upload = frappe.request and frappe.request.files.get("file")
+	if upload:
+		data = upload.stream.read(_MAX_BYTES + 1)
+	else:
+		if len(content_base64 or "") > _MAX_BYTES * 4 // 3 + 4:
+			return {"ok": False, "reason": "too big"}
+		try:
+			data = base64.b64decode(content_base64 or "", validate=True)
+		except Exception:
+			return {"ok": False, "reason": "bad base64"}
 	if not data:
 		return {"ok": False, "reason": "empty"}
+	if len(data) > _MAX_BYTES:
+		return {"ok": False, "reason": "too big"}
 
-	digest = hashlib.md5(data).hexdigest()
 	same = frappe.db.get_value(
 		"File",
-		{"attached_to_doctype": "Opportunity", "attached_to_name": opportunity, "content_hash": digest},
+		{"attached_to_doctype": "Opportunity", "attached_to_name": opportunity,
+		 "content_hash": ["in", _stored_hashes(data, clean_filename(filename))]},
 		"file_name",
 	)
 	if same:
