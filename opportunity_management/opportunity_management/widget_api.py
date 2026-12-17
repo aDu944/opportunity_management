@@ -8,8 +8,9 @@ so it needs no API key. One call returns both rows of circles:
   shop          - open shop requests per person assigned, read live from shop-erp's feed
                   (shop_requests.team_rows), whatever their department
 
-Each person: open, soon (closing today .. +7 days), overdue (closing date passed). An item shared by
-two people counts once for each; `total` counts each item once.
+Each person: open, soon (closing today .. +7 days), overdue (closing date passed), and `items`, their
+list (Tender Hub's dashboard opens it on a click). An item shared by two people is in both lists and
+counts once for each; `total` counts each item once.
 """
 
 import frappe
@@ -29,42 +30,67 @@ def _english_name(user, fallback):
     return fallback or user or "?"
 
 
+SHOP_HQ = "https://shop.alkhora.com/hq/requests/{}/"
+
+
+def _days(closing, today):
+    return (getdate(closing) - today).days if closing else None
+
+
 def _opportunities(department):
+    """Open Opportunities per member of `department` (by Responsible Party), each person
+    with their list. A shared Opportunity is in every owner's list; `total` counts it once."""
+    today = getdate(nowdate())
     frappe.db.sql("SET SESSION SQL_BIG_SELECTS=1")
-    people = frappe.db.sql(
+    rows = frappe.db.sql(
         """
-        SELECT COALESCE(NULLIF(u.full_name, ''), e.employee_name) AS name,
-          COUNT(DISTINCT o.name) AS open,
-          COUNT(DISTINCT CASE WHEN o.expected_closing BETWEEN CURDATE()
-                AND CURDATE() + INTERVAL %(soon)s DAY THEN o.name END) AS soon,
-          COUNT(DISTINCT CASE WHEN o.expected_closing < CURDATE() THEN o.name END) AS overdue
+        SELECT e.name AS emp, COALESCE(NULLIF(u.full_name, ''), e.employee_name) AS person,
+          e.user_id AS user, o.name AS opp, o.customer_name, o.party_name, o.title,
+          o.custom_tender_no AS tender_no, o.custom_tender_title AS tender_title,
+          o.expected_closing AS closing, o.opportunity_amount AS amount, o.currency,
+          COALESCE(o.custom_rfq_folder_url, o.custom_import_folder_url) AS folder
         FROM `tabEmployee` e
         LEFT JOIN `tabUser` u ON u.name = e.user_id
         LEFT JOIN `tabResponsible Party` rp ON (rp.user_id = e.user_id OR rp.employee = e.name)
         LEFT JOIN `tabOpportunity Responsible Party` orp ON orp.responsible_party = rp.name
         LEFT JOIN `tabOpportunity` o ON o.name = orp.parent AND o.status = 'Open'
         WHERE e.status = 'Active' AND e.department = %(dept)s
-        GROUP BY e.name
-        ORDER BY open DESC, name
-        """,
-        {"dept": department, "soon": SOON_DAYS},
-        as_dict=True,
-    )
-    total = frappe.db.sql(
-        """
-        SELECT COUNT(DISTINCT o.name)
-        FROM `tabOpportunity` o
-        JOIN `tabOpportunity Responsible Party` orp ON orp.parent = o.name
-        JOIN `tabResponsible Party` rp ON rp.name = orp.responsible_party
-        JOIN `tabEmployee` e ON (e.user_id = rp.user_id OR e.name = rp.employee)
-        WHERE o.status = 'Open' AND e.status = 'Active' AND e.department = %(dept)s
+        ORDER BY person, o.expected_closing
         """,
         {"dept": department},
-    )[0][0]
-    return {
-        "total": int(total or 0),
-        "people": [{k: (int(v) if k != "name" else v) for k, v in p.items()} for p in people],
-    }
+        as_dict=True,
+    )
+    people, owners = {}, {}
+    for r in rows:
+        p = people.setdefault(r.emp, {"name": r.person, "user": r.user, "open": 0, "soon": 0,
+                                      "overdue": 0, "items": []})
+        if not r.opp or any(i["name"] == r.opp for i in p["items"]):
+            continue
+        days = _days(r.closing, today)
+        p["open"] += 1
+        if days is not None and days < 0:
+            p["overdue"] += 1
+        elif days is not None and days <= SOON_DAYS:
+            p["soon"] += 1
+        owners.setdefault(r.opp, []).append(r.person)
+        p["items"].append({
+            "name": r.opp,
+            "customer": r.customer_name or r.party_name or "",
+            "tender_no": r.tender_no or "",
+            "title": r.tender_title or r.title or "",
+            "closing": str(r.closing) if r.closing else None,
+            "days": days,
+            "amount": float(r.amount or 0),
+            "currency": r.currency or "",
+            "folder": r.folder or "",
+        })
+    for p in people.values():
+        for i in p["items"]:
+            i["with"] = [n for n in owners.get(i["name"], []) if n != p["name"]]
+        # Overdue first (most overdue on top), then nearest closing, undated last.
+        p["items"].sort(key=lambda i: (i["days"] is None, i["days"] if i["days"] is not None else 0))
+    ordered = sorted(people.values(), key=lambda p: (-p["open"], p["name"]))
+    return {"total": len(owners), "people": ordered}
 
 
 def _shop(department=None):
@@ -86,17 +112,36 @@ def _shop(department=None):
         if not assignees:
             out["unassigned"] += 1
             continue
-        for a in assignees:
+        names = [_english_name(a.get("user"), a.get("employee")) for a in assignees]
+        record = row.get("shop_record") or row.get("name")
+        item = {
+            "name": row.get("shop_rfq") or row.get("name"),
+            "customer": row.get("customer") or "",
+            "reference": row.get("customer_reference") or "",
+            "closing": str(row.get("closing_date")) if row.get("closing_date") else None,
+            "days": days,
+            "stage": row.get("status") or "",
+            "parts": [
+                {"code": i.get("item_code") or "", "name": i.get("item_name") or "", "qty": i.get("qty")}
+                for i in (row.get("items") or [])[:6]
+            ],
+            "parts_total": len(row.get("items") or []),
+            "url": SHOP_HQ.format(record) if record else "",
+        }
+        for a, name in zip(assignees, names):
             key = (a.get("user") or a.get("employee")).lower()
             if key not in counts:
-                counts[key] = {"name": _english_name(a.get("user"), a.get("employee")),
-                               "open": 0, "soon": 0, "overdue": 0}
+                counts[key] = {"name": name, "user": a.get("user") if "@" in (a.get("user") or "") else None,
+                               "open": 0, "soon": 0, "overdue": 0, "items": []}
             c = counts[key]
             c["open"] += 1
             if days is not None and days < 0:
                 c["overdue"] += 1
             elif days is not None and days <= SOON_DAYS:
                 c["soon"] += 1
+            c["items"].append({**item, "with": [n for n in names if n != name]})
+    for c in counts.values():
+        c["items"].sort(key=lambda i: (i["days"] is None, i["days"] if i["days"] is not None else 0))
     out["people"] = sorted(counts.values(), key=lambda p: (-p["open"], p["name"]))
     return out
 
