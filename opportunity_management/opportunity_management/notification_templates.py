@@ -31,6 +31,41 @@ def _creator_display(doc) -> str:
     return full or owner
 
 
+TIME_OFF_LEAVE = "Time-Off Leave - زمنية"
+
+
+def _hm(value):
+    """(hour, minute) from a Time value however it arrives: "14:00:00", a timedelta
+    ("14:00:00"), or at insert from the mobile app a full datetime string."""
+    import re
+
+    m = re.search(r"(\d{1,2}):(\d{2})(?::\d{2})?(?:\.\d+)?\s*$", str(value or "").strip()) \
+        or re.search(r"(\d{1,2}):(\d{2})", str(value or ""))
+    return (int(m.group(1)) % 24, int(m.group(2))) if m else None
+
+
+def _clock(hm) -> str:
+    return f"{hm[0] % 12 or 12}:{hm[1]:02d} {'AM' if hm[0] < 12 else 'PM'}"
+
+
+def time_off_span(doc):
+    """'2:00 PM – 4:00 PM · 2 h' for a Time-Off leave with both times, else None.
+
+    The day count ERPNext stores on these (1 or 0.5) says nothing about how long the
+    employee is out; the times do (Ahmed, 2026-12-17)."""
+    if doc.get("leave_type") != TIME_OFF_LEAVE:
+        return None
+    start, end = _hm(doc.get("custom_from_time")), _hm(doc.get("custom_to_time"))
+    if not start or not end:
+        return None
+    span = f"{_clock(start)} – {_clock(end)}"
+    minutes = (end[0] * 60 + end[1]) - (start[0] * 60 + start[1])
+    if minutes > 0:
+        h, m = divmod(minutes, 60)
+        span += " · " + (f"{h} h" if h else "") + (" " if h and m else "") + (f"{m} min" if m else "")
+    return span
+
+
 def _by_line(doc) -> str:
     creator = _creator_display(doc)
     return f"\n— بواسطة {creator} • by {creator}" if creator else ""
@@ -186,35 +221,44 @@ def payment_made(doc):
 
 def leave_request_created(doc):
     emp_name = frappe.db.get_value("Employee", doc.employee, "employee_name") or doc.employee
+    span = time_off_span(doc)
+    if span:
+        ar = f"{emp_name} طلب إجازة زمنية يوم {doc.from_date} — {span}"
+        en = f"{emp_name} requested time off on {doc.from_date}, {span}"
+    else:
+        ar = f"{emp_name} طلب إجازة من {doc.from_date} إلى {doc.to_date} — {doc.leave_type}"
+        en = f"{emp_name} requested leave {doc.from_date} → {doc.to_date} — {doc.leave_type}"
     return (
         "🗓 طلب إجازة جديد • New Leave Request",
-        (
-            f"{emp_name} طلب إجازة من {doc.from_date} إلى {doc.to_date} — {doc.leave_type}\n"
-            f"{emp_name} requested leave {doc.from_date} → {doc.to_date} — {doc.leave_type}"
-        ) + _by_line(doc),
+        f"{ar}\n{en}" + _by_line(doc),
         {"doctype": "Leave Application", "name": doc.name, "screen": "leave"},
     )
 
 
 def leave_approved(doc):
-    days = doc.get("total_leave_days") or ""
-    days_bit = f" — {days} يوم / days" if days else ""
+    span = time_off_span(doc)
+    if span:
+        body = f"إجازة زمنية يوم {doc.from_date} — {span}\nTime off on {doc.from_date}, {span}"
+    else:
+        days = doc.get("total_leave_days") or ""
+        days_bit = f" — {days} يوم / days" if days else ""
+        body = f"من {doc.from_date} إلى {doc.to_date}{days_bit}\n{doc.from_date} → {doc.to_date}{days_bit}"
     return (
         "✅ تم القبول على إجازتك",
-        (
-            f"من {doc.from_date} إلى {doc.to_date}{days_bit}\n"
-            f"{doc.from_date} → {doc.to_date}{days_bit}"
-        ) + _by_line(doc),
+        body + _by_line(doc),
         {"doctype": "Leave Application", "name": doc.name, "screen": "leave"},
     )
 
 
 def leave_rejected(doc):
+    span = time_off_span(doc)
+    when_ar = f"يوم {doc.from_date} ({span})" if span else f"من {doc.from_date} إلى {doc.to_date}"
+    when_en = f"on {doc.from_date} ({span})" if span else f"{doc.from_date} → {doc.to_date}"
     return (
         "❌ إجازتك مرفوضة • Leave Rejected",
         (
-            f"طلب الإجازة من {doc.from_date} إلى {doc.to_date} لم يُعتمد.\n"
-            f"Leave request {doc.from_date} → {doc.to_date} was rejected."
+            f"طلب الإجازة {when_ar} لم يُعتمد.\n"
+            f"Leave request {when_en} was rejected."
         ) + _by_line(doc),
         {"doctype": "Leave Application", "name": doc.name, "screen": "leave"},
     )

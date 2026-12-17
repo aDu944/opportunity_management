@@ -115,14 +115,25 @@ def on_leave_application_insert(doc, method=None):
             frappe.sendmail(recipients=[recipient], subject=subject, message=message, now=True)
         return
 
+    from opportunity_management.opportunity_management.notification_templates import time_off_span
+
+    # Time-Off (زمنية): the hours are what the approver decides on; the stored day
+    # count (1 or 0.5) is not (Ahmed, 2026-12-17).
+    span = time_off_span(doc)
+
     subject = f"طلب إجازة جديد — {employee_name} | New Leave Request — {employee_name}"
+    if span:
+        subject += f" ({_short_date(doc.from_date)}, {span.split(' · ')[0]})"
 
     if doc.from_date == doc.to_date:
         dates = _short_date(doc.from_date)
     else:
         dates = f"{_short_date(doc.from_date)} → {_short_date(doc.to_date)}"
+    date_only = dates
     days = frappe.utils.flt(doc.get("total_leave_days"))
-    if doc.get("half_day"):
+    if span:
+        dates += f" · {span}"            # the line under the name
+    elif doc.get("half_day"):
         dates += " · half day"
     elif days:
         dates += f" · {days:g} day" + ("s" if days != 1 else "")
@@ -130,9 +141,11 @@ def on_leave_application_insert(doc, method=None):
     rows = [
         D.row(D.label("Employee", "الموظف"), employee_cell),
         D.row(D.label("Leave type", "نوع الإجازة"), D.name_cell(doc.leave_type)),
-        D.row(D.label("Dates", "التاريخ"), D.esc(dates)),
-        D.row(D.label("Request", "الطلب"), D.link(doc.name, view_link, D.HR, mono=True)),
+        D.row(D.label("Dates", "التاريخ"), D.esc(date_only if span else dates)),
     ]
+    if span:
+        rows.append(D.row(D.label("Time", "الوقت"), f"<strong>{D.esc(span)}</strong>"))
+    rows.append(D.row(D.label("Request", "الطلب"), D.link(doc.name, view_link, D.HR, mono=True)))
     if doc.get("description"):
         rows.append(D.row(D.label("Reason", "السبب"), D.name_cell(doc.description)))
 

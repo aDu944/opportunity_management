@@ -1389,7 +1389,15 @@ def _decide_leave(name, new_status, actor):
     Runs as `actor` so attribution and permission checks are correct. Raises on
     failure so the caller reports the truth instead of a success page.
     """
+    # frappe.set_user() rewrites the session IN PLACE: sid becomes the user's email and
+    # session.data (which holds the CSRF token) is emptied, and setting the user back
+    # restores neither. The one-click email link then rendered its confirmation page with
+    # no CSRF token, the page's own follow-up POST failed, and the approver saw
+    # "Invalid Request" over a leave that had in fact been approved (Ahmed, 2026-12-17).
+    # Keep both and put them back.
     original = frappe.session.user
+    original_sid = frappe.local.session.sid
+    original_data = frappe.local.session.data
     try:
         frappe.set_user(actor)
         doc = frappe.get_doc("Leave Application", name)
@@ -1412,6 +1420,8 @@ def _decide_leave(name, new_status, actor):
         return doc
     finally:
         frappe.set_user(original)
+        frappe.local.session.sid = original_sid
+        frappe.local.session.data = original_data
 
 
 @frappe.whitelist(allow_guest=True)
