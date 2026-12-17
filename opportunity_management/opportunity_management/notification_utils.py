@@ -159,6 +159,32 @@ def tender_hub_to_cc(opportunity_name=None, watchers=None):
     return to, cc
 
 
+def _erp_file_link(opportunity_name, a):
+    """Absolute ERPNext URL of a Tender Hub file attached to the Opportunity, or None.
+
+    Private files are served behind the reader's ERPNext login and their read permission on the
+    Opportunity, so this is the link every alert recipient can open.
+    """
+    if not opportunity_name:
+        return None
+    try:
+        from opportunity_management.opportunity_management.tender_files import clean_filename
+
+        names = [n for n in (a.get("nextcloud_name"), a.get("filename")) if n]
+        for n in names:
+            url = frappe.db.get_value(
+                "File",
+                {"attached_to_doctype": "Opportunity", "attached_to_name": opportunity_name,
+                 "file_name": clean_filename(n)},
+                "file_url", order_by="creation desc",
+            )
+            if url:
+                return frappe.utils.get_url(url)
+    except Exception:
+        pass
+    return None
+
+
 def _nextcloud_docs_link(opportunity_name):
     """Nextcloud link to where an Opportunity's attachments are mirrored, or None.
 
@@ -1292,16 +1318,24 @@ def notify_buyer_message_digest(
                 if a.get("included_in_email") is True:
                     size_kb = int((a.get("size_bytes") or 0) / 1024) or 1
                     items.append('<li>📎 <span style="font-weight:500;">' + fn + '</span> <span style="color:#9ca3af;font-size:11px;">· ' + str(size_kb) + ' KB · attached to this email</span></li>')
-                elif docs_link:
-                    # Too big for email: the same file is on the Opportunity, and so in its Nextcloud folder
-                    # (Ahmed, 2026-12-17). Name it as Nextcloud does, so it can be found there.
+                elif docs_link or _erp_file_link(opportunity_name, a):
+                    # Too big for email: the same file is on the Opportunity (Tender Hub attaches it before
+                    # sending) and so in its Nextcloud folder (Ahmed, 2026-12-17). ERPNext comes first:
+                    # every recipient is an ERPNext user picked from the Opportunity, while the Nextcloud
+                    # folder is shared only with the "Oil & Gas" group, which not every responsible party
+                    # is in (Aya Jaber and Abdulrahman have no Nextcloud account).
                     size = a.get("size_bytes") or 0
                     size_txt = (" · %.1f MB" % (size / 1048576)) if size else ""
                     nc_name = a.get("nextcloud_name") or a.get("filename") or "attachment"
+                    erp_link = _erp_file_link(opportunity_name, a)
+                    links = []
+                    if erp_link:
+                        links.append('<a href="' + escape_html(erp_link) + '" style="color:#0070f2;font-size:12px;font-weight:600;">Download from ERPNext</a>')
+                    if docs_link:
+                        links.append('<a href="' + escape_html(docs_link) + '" style="color:#0070f2;font-size:12px;">Open the Nextcloud folder</a>')
                     items.append('<li>📎 <span style="font-weight:500;">' + fn + '</span> <span style="color:#9ca3af;font-size:11px;">'
-                                 + size_txt + ' · too big to email</span><br><a href="' + escape_html(docs_link)
-                                 + '" style="color:#0070f2;font-size:12px;">Open in Nextcloud</a> <span style="color:#9ca3af;font-size:11px;">as “'
-                                 + escape_html(nc_name) + '”</span></li>')
+                                 + size_txt + ' · too big to email</span><br>' + ' · '.join(links)
+                                 + ' <span style="color:#9ca3af;font-size:11px;">as “' + escape_html(nc_name) + '”</span></li>')
                 else:
                     items.append('<li>📎 <span style="font-weight:500;">' + fn + '</span> <span style="color:#9ca3af;font-size:11px;">· fetch from Tender Hub (not attached)</span></li>')
             att_html = ('<div style="margin-top:10px;font-size:12px;color:#374151;">'
