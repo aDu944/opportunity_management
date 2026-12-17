@@ -12,6 +12,8 @@ from frappe import _
 from frappe.utils import nowdate, getdate, add_days, date_diff, get_datetime, format_date
 from datetime import datetime, timedelta
 
+from opportunity_management.opportunity_management.closing import clock, closing_text
+
 
 def send_opportunity_reminders():
     """
@@ -300,7 +302,9 @@ def send_reminder_email(doc, to_emails, cc_emails, days_remaining):
         user_name = ", ".join(names) or "colleague"
         
         # Format closing date
-        closing_date_formatted = format_date(doc.expected_closing, "dd/MM/yyyy") if doc.expected_closing else "Not set"
+        from opportunity_management.opportunity_management.closing import closing_text
+        closing_date_formatted = (closing_text(doc.expected_closing, doc.get("custom_closing_time"))
+                                  if doc.expected_closing else "Not set")
         
         # Get urgency configuration
         config = get_urgency_config(days_remaining)
@@ -583,7 +587,8 @@ def send_manager_weekly_digest():
             "status": ["not in", ["Lost", "Closed", "Converted", "Quotation"]],
             "expected_closing": ["is", "set"]
         },
-        fields=["name", "expected_closing", "party_name", "status", "opportunity_amount", "currency"]
+        fields=["name", "expected_closing", "custom_closing_time", "party_name", "status",
+                "opportunity_amount", "currency"]
     )
 
     dept_opportunities = {}
@@ -609,6 +614,7 @@ def send_manager_weekly_digest():
                 "name": opp.name,
                 "party_name": opp.party_name,
                 "expected_closing": opp.expected_closing,
+                "closing_time": opp.custom_closing_time,
                 "status": opp.status,
                 "amount": _amt,
                 "currency": _q_ccy or opp.currency or "IQD",
@@ -644,7 +650,7 @@ def send_manager_weekly_digest():
                     D.link(opp["name"], f"{site_url}/app/opportunity/{opp['name']}",
                            D.QTN, mono=True),
                     D.name_cell(opp["party_name"] or "-"),
-                    D.esc(format_date(opp["expected_closing"], "dd/MM/yyyy")),
+                    D.esc(closing_text(opp["expected_closing"], opp.get("closing_time"))),
                     '<span style="white-space:nowrap">%s</span>'
                     % D.esc(_fmt_amount(opp.get("amount"), opp.get("currency") or "IQD")),
                     when,
@@ -763,7 +769,8 @@ def send_management_daily_closing_summary():
             "status": ["not in", ["Lost", "Closed", "Converted", "Quotation"]],
             "expected_closing": ["between", [today, add_days(today, SOON_DAYS)]],
         },
-        fields=["name", "party_name", "customer_name", "title", "status", "expected_closing"],
+        fields=["name", "party_name", "customer_name", "title", "status", "expected_closing",
+                "custom_closing_time"],
         order_by="expected_closing asc, name asc",
     )
 
@@ -791,8 +798,13 @@ def send_management_daily_closing_summary():
         ]
         if with_date:
             cells.append('<span style="white-space:nowrap">%s</span>'
-                         % D.esc(format_date(it["expected_closing"], "EEE dd/MM")))
+                         % D.esc(closing_text(it["expected_closing"], it.get("custom_closing_time"),
+                                              "EEE dd/MM")))
             cells.append(D.esc(it["days"]))
+        else:
+            # Closing today: the hour is the whole point (Ahmed, 2026-12-17).
+            cells.append('<strong style="white-space:nowrap">%s</strong>'
+                         % D.esc(clock(it.get("custom_closing_time")) or "-"))
         return cells
 
     def unassigned_note(lst):
@@ -818,9 +830,9 @@ def send_management_daily_closing_summary():
     closing_today = [it for it in items if it["days"] == 0]
     if closing_today:
         body = D.data_table(
-            ["Opportunity", "Customer", "Responsible"],
+            ["Opportunity", "Customer", "Responsible", "Closes at"],
             [row(it, D.URGENT, False) for it in closing_today],
-            ["left", "left", "left"])
+            ["left", "left", "left", "left"])
         body += unassigned_note(closing_today)
         send(
             "Closing today · {0} — {1}".format(plural(len(closing_today)),

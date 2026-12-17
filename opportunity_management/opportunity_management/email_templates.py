@@ -33,6 +33,13 @@ def _who(user_id):
     return frappe.db.get_value("User", user_id, "full_name") or user_id or ""
 
 
+def _date_time(value, time_value, fmt="d MMMM yyyy"):
+    """The closing date, then its time when the Opportunity has one (Ahmed, 2026-12-17)."""
+    from opportunity_management.opportunity_management.closing import clock
+    t = clock(time_value)
+    return f"{_date(value, fmt)} · {t}" if t else _date(value, fmt)
+
+
 def _date(value, fmt="d MMMM yyyy"):
     import frappe
     if not value:
@@ -159,7 +166,8 @@ def opportunity_assigned(doc):
     rows = [row(label("Opportunity", "الفرصة"), link(doc.name, url, QTN, mono=True))]
     if doc.get("expected_closing"):
         rows.append(row(label("Closing date", "تاريخ الإغلاق"),
-                        "<strong>%s</strong>" % esc(_date(doc.get("expected_closing")))))
+                        "<strong>%s</strong>" % esc(_date_time(doc.get("expected_closing"),
+                                                               doc.get("custom_closing_time")))))
     if doc.get("opportunity_amount"):
         rows.append(row(label("Value", "القيمة"),
                         esc(money(doc.get("opportunity_amount"), doc.get("currency")))))
@@ -179,7 +187,7 @@ def closing_date_extended(doc):
     try:
         before = doc.get_doc_before_save()
         if before and before.get("expected_closing"):
-            was = _date(before.get("expected_closing"))
+            was = _date_time(before.get("expected_closing"), before.get("custom_closing_time"))
     except Exception:  # noqa: BLE001 - the previous value is a nicety, not the point
         was = ""
     rows = [row(label("Opportunity", "الفرصة"), link(doc.name, url, QTN, mono=True))]
@@ -188,7 +196,8 @@ def closing_date_extended(doc):
                         '<span style="text-decoration:line-through;color:%s">%s</span>'
                         % (MUTED, esc(was))))
     rows.append(row(label("Now closing", "صار الإغلاق"),
-                    "<strong>%s</strong>" % esc(_date(doc.get("expected_closing")))))
+                    "<strong>%s</strong>" % esc(_date_time(doc.get("expected_closing"),
+                                                           doc.get("custom_closing_time")))))
     rows.append(row(label("Changed by", "غيّرها"), name_cell(_who(doc.get("modified_by")))))
     return envelope(
         accent=AMBER, eyebrow="Closing date changed", headline=customer,

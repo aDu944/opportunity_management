@@ -210,7 +210,9 @@ def send_assignment_email(doc, user_id, items_list, assigner_name, is_assigner=F
         user_name = user.first_name or user.full_name or user_id
         
         # Format closing date
-        closing_date_formatted = format_date(doc.expected_closing, "dd/MM/yyyy") if doc.expected_closing else "Not set"
+        from opportunity_management.opportunity_management.closing import closing_text
+        closing_date_formatted = (closing_text(doc.expected_closing, doc.get("custom_closing_time"))
+                                  if doc.expected_closing else "Not set")
         
         # Email subject
         subject = f"New Opportunity Assigned: {doc.name}"

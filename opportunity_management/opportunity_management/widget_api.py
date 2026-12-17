@@ -16,6 +16,8 @@ counts once for each; `total` counts each item once.
 import frappe
 from frappe.utils import cint, getdate, nowdate
 
+from opportunity_management.opportunity_management.closing import clock
+
 # Also callable over the API (Tender Hub's dashboard, as tender-bot), by these roles only.
 ALLOWED_ROLES = ("System Manager", "O&G Manager", "Management")
 
@@ -47,7 +49,8 @@ def _opportunities(department):
         SELECT e.name AS emp, COALESCE(NULLIF(u.full_name, ''), e.employee_name) AS person,
           e.user_id AS user, o.name AS opp, o.customer_name, o.party_name, o.title,
           o.custom_tender_no AS tender_no, o.custom_tender_title AS tender_title,
-          o.expected_closing AS closing, o.opportunity_amount AS amount, o.currency,
+          o.expected_closing AS closing, o.custom_closing_time AS closing_time,
+          o.opportunity_amount AS amount, o.currency,
           COALESCE(o.custom_rfq_folder_url, o.custom_import_folder_url) AS folder
         FROM `tabEmployee` e
         LEFT JOIN `tabUser` u ON u.name = e.user_id
@@ -79,6 +82,7 @@ def _opportunities(department):
             "tender_no": r.tender_no or "",
             "title": r.tender_title or r.title or "",
             "closing": str(r.closing) if r.closing else None,
+            "closing_time": clock(r.closing_time),
             "days": days,
             "amount": float(r.amount or 0),
             "currency": r.currency or "",
