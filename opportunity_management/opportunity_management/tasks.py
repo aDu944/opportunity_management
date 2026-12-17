@@ -106,15 +106,20 @@ def send_reminder_to_all_engineers(doc, days_remaining):
         split_opportunity_recipients,
     )
 
-    to, cc = split_opportunity_recipients(doc)
-    if not to and not cc:
-        frappe.logger().warning(f"No recipients found for Opportunity {doc.name}")
+    # Managers are NOT copied any more: they got one email per opportunity per
+    # threshold (as / ali.s: 4-7 a morning). They now get the two 07:30 summaries
+    # instead (send_management_daily_closing_summary), which name the responsible
+    # person on every row (Ahmed, 2026-12-17). An opportunity with no responsible
+    # party gets no email here; it is flagged in those summaries.
+    to, _cc = split_opportunity_recipients(doc)
+    if not to:
+        frappe.logger().warning(f"No responsible party to remind for Opportunity {doc.name}")
         return
 
-    send_reminder_email(doc, to, cc, days_remaining)
+    send_reminder_email(doc, to, [], days_remaining)
 
     # The push is per device, so it stays per person - everyone who got the email.
-    for user_id in list(to) + list(cc):
+    for user_id in to:
         push_reminder(doc, user_id, days_remaining)
 
 
@@ -696,76 +701,172 @@ def send_manager_weekly_digest():
             )
 
 
+def _responsible_names(doc):
+    """Full names of an opportunity's responsible parties, for a summary row.
+    English full name from the User where there is one (the Responsible Party's
+    display_name is Arabic); [] when nobody is named yet."""
+    from opportunity_management.opportunity_management.notification_utils import (
+        _get_opportunity_party_rows, _get_responsible_party_info,
+    )
+    names = []
+    for party in _get_opportunity_party_rows(doc):
+        info = _get_responsible_party_info(party) or {}
+        name = None
+        if info.get("user_id"):
+            name = frappe.db.get_value("User", info["user_id"], "full_name")
+        if not name and frappe.db.exists("Responsible Party", party):
+            name = frappe.db.get_value("Responsible Party", party, "display_name")
+        name = name or info.get("email") or party
+        if name not in names:
+            names.append(name)
+    return names
+
+
+def _management_recipients():
+    rows = frappe.db.sql("""
+        SELECT DISTINCT u.name FROM `tabUser` u
+        INNER JOIN `tabHas Role` hr ON hr.parent = u.name AND hr.parenttype = 'User'
+        WHERE u.enabled = 1 AND hr.role = 'Management'
+          AND u.name NOT IN ('Guest', 'Administrator')
+    """)
+    return sorted(r[0] for r in rows if r[0])
+
+
+SOON_DAYS = 7
+
+
 def send_management_daily_closing_summary():
-    """
-    Daily summary of opportunities closing today, sent to users with "Management" role.
+    """The managers' view of closing dates, 07:30 daily: at most TWO emails.
+
+      "Closing today"  - every open opportunity closing today
+      "Closing soon"   - tomorrow, then the next SOON_DAYS days
+
+    Every row names the responsible person(s); an opportunity with nobody named is
+    flagged, since it gets no individual reminder at all. An empty list sends
+    nothing. These replace the per-opportunity reminders managers used to be
+    copied on (send_reminder_to_all_engineers, Ahmed, 2026-12-17).
     """
     today = getdate(nowdate())
     site_url = frappe.utils.get_url()
 
-    closings = frappe.get_all(
-        "Opportunity",
-        filters={
-            # Quotation is EXCLUDED: once a quotation is out, the live deadline is the
-            # quotation's valid_till, not the inquiry's expected_closing, so chasing
-            # the owner about the opportunity is noise. send_manager_weekly_digest
-            # already excluded it; these two did not, and 544 of the 552
-            # Quotation-stage opportunities carry a date (Ahmed, 2026-10-26).
-            "status": ["not in", ["Lost", "Closed", "Converted", "Quotation"]],
-            "expected_closing": today
-        },
-        fields=["name", "party_name", "status", "expected_closing"]
-    )
-
-    users = frappe.get_all(
-        "Has Role",
-        filters={
-            "role": "Management",
-            "parenttype": "User"
-        },
-        fields=["parent"]
-    )
-    recipients = sorted({u.parent for u in users if u.parent})
-
+    recipients = _management_recipients()
     if not recipients:
         frappe.logger().warning("No recipients found for Management role")
         return
 
-    from opportunity_management.opportunity_management import email_design as D
-
-    rows = [[
-        D.link(o.name, f"{site_url}/app/opportunity/{o.name}", D.URGENT, mono=True),
-        D.name_cell(o.party_name or "-"),
-        D.esc(o.status or "Open"),
-    ] for o in closings]
-
-    body = D.data_table(
-        ["Opportunity", "Customer", "Stage"], rows, ["left", "left", "left"],
-        empty="Nothing closes today.")
-
-    message = D.envelope(
-        accent=D.URGENT,
-        # A band, like the closing-today reminder: this IS a deadline, and the two
-        # should read as the same kind of event from the same system.
-        band=True,
-        eyebrow="Closing today",
-        headline="%d opportunit%s" % (len(closings), "y" if len(closings) == 1 else "ies"),
-        subline=format_date(today, "EEEE d MMMM yyyy"),
-        extra_html=body,
-        actions=[D.button("Open the opportunity list",
-                          f"{site_url}/app/opportunity", D.URGENT)],
-        footnote="You hold the Management role.",
+    opps = frappe.get_all(
+        "Opportunity",
+        filters={
+            # Quotation is EXCLUDED: once a quotation is out, the live deadline is the
+            # quotation's valid_till, not the inquiry's expected_closing, so chasing
+            # the owner about the opportunity is noise (Ahmed, 2026-10-26).
+            "status": ["not in", ["Lost", "Closed", "Converted", "Quotation"]],
+            "expected_closing": ["between", [today, add_days(today, SOON_DAYS)]],
+        },
+        fields=["name", "party_name", "customer_name", "title", "status", "expected_closing"],
+        order_by="expected_closing asc, name asc",
     )
 
-    subject = "Closing today · {0} opportunit{1} — {2}".format(
-        len(closings), "y" if len(closings) == 1 else "ies",
-        format_date(today, "dd/MM/yyyy"))
-    try:
-        frappe.sendmail(recipients=recipients, subject=subject, message=message,
-                        reply_to=", ".join(recipients),
-                        expose_recipients="header", now=True)
-    except Exception as e:
-        frappe.log_error(
-            title="Management Daily Closing Summary Error",
-            message=f"Daily closing summary failed: {str(e)}",
+    from opportunity_management.opportunity_management import email_design as D
+
+    items = []
+    for o in opps:
+        try:
+            names = _responsible_names(frappe.get_doc("Opportunity", o.name))
+        except Exception:
+            names = []
+        items.append({**o, "days": date_diff(getdate(o.expected_closing), today),
+                      "responsible": names})
+
+    def responsible_cell(it):
+        if it["responsible"]:
+            return D.name_cell(", ".join(it["responsible"]))
+        return '<strong style="color:%s">No responsible party</strong>' % D.URGENT
+
+    def row(it, accent, with_date):
+        cells = [
+            D.link(it["name"], f"{site_url}/app/opportunity/{it['name']}", accent, mono=True),
+            D.name_cell(it.get("customer_name") or it.get("party_name") or "-"),
+            responsible_cell(it),
+        ]
+        if with_date:
+            cells.append('<span style="white-space:nowrap">%s</span>'
+                         % D.esc(format_date(it["expected_closing"], "EEE dd/MM")))
+            cells.append(D.esc(it["days"]))
+        return cells
+
+    def unassigned_note(lst):
+        n = sum(1 for it in lst if not it["responsible"])
+        if not n:
+            return ""
+        return ('<p style="margin:12px 0 0;font-size:12.5px;color:%s">%d with no responsible '
+                'party: nobody was reminded about %s.</p>'
+                % (D.URGENT, n, "it" if n == 1 else "them"))
+
+    def send(subject, message, title):
+        try:
+            frappe.sendmail(recipients=recipients, subject=subject, message=message,
+                            reply_to=", ".join(recipients),
+                            expose_recipients="header", now=True)
+        except Exception as e:
+            frappe.log_error(title=title, message=f"{subject}: {e}")
+
+    def plural(n):
+        return "%d opportunit%s" % (n, "y" if n == 1 else "ies")
+
+    # 1. Closing today
+    closing_today = [it for it in items if it["days"] == 0]
+    if closing_today:
+        body = D.data_table(
+            ["Opportunity", "Customer", "Responsible"],
+            [row(it, D.URGENT, False) for it in closing_today],
+            ["left", "left", "left"])
+        body += unassigned_note(closing_today)
+        send(
+            "Closing today · {0} — {1}".format(plural(len(closing_today)),
+                                               format_date(today, "dd/MM/yyyy")),
+            D.envelope(
+                accent=D.URGENT, band=True, eyebrow="Closing today",
+                headline=plural(len(closing_today)),
+                subline=format_date(today, "EEEE d MMMM yyyy"),
+                extra_html=body,
+                actions=[D.button("Open the opportunity list",
+                                  f"{site_url}/app/opportunity", D.URGENT)],
+                footnote="You hold the Management role. The responsible people get their own reminder.",
+            ),
+            "Management Closing Today Summary Error",
+        )
+
+    # 2. Closing soon: tomorrow, then within SOON_DAYS
+    tomorrow = [it for it in items if it["days"] == 1]
+    later = [it for it in items if 2 <= it["days"] <= SOON_DAYS]
+    if tomorrow or later:
+        head = ["Opportunity", "Customer", "Responsible", "Closes", "Days"]
+        align = ["left", "left", "left", "left", "center"]
+        body = ""
+        if tomorrow:
+            body += D.section("Tomorrow", "#b5531d")
+            body += D.data_table(head, [row(it, "#b5531d", True) for it in tomorrow], align)
+        if later:
+            body += D.section("In the next %d days" % SOON_DAYS, D.QTN)
+            body += D.data_table(head, [row(it, D.QTN, True) for it in later], align)
+        body += unassigned_note(tomorrow + later)
+        parts = []
+        if tomorrow:
+            parts.append("%d tomorrow" % len(tomorrow))
+        if later:
+            parts.append("%d in %d days" % (len(later), SOON_DAYS))
+        send(
+            "Closing soon · {0} — {1}".format(", ".join(parts), format_date(today, "dd/MM/yyyy")),
+            D.envelope(
+                accent=D.QTN, eyebrow="Closing soon",
+                headline=plural(len(tomorrow) + len(later)),
+                subline="Tomorrow and the next %d days · %s"
+                        % (SOON_DAYS, format_date(today, "EEEE d MMMM yyyy")),
+                extra_html=body,
+                actions=[D.button("Open the opportunity list",
+                                  f"{site_url}/app/opportunity", D.QTN)],
+                footnote="You hold the Management role. The responsible people get their own reminder.",
+            ),
+            "Management Closing Soon Summary Error",
         )
