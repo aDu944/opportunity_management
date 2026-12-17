@@ -159,6 +159,35 @@ def tender_hub_to_cc(opportunity_name=None, watchers=None):
     return to, cc
 
 
+def _nextcloud_docs_link(opportunity_name):
+    """Nextcloud link to where an Opportunity's attachments are mirrored, or None.
+
+    alkhora_erp.nextcloud_mirror puts them in the "RFQ Docs" subfolder of an RFQ-tree folder, and at the
+    top of an import-tree folder. A file attached to the Opportunity is queued for the mirror at once.
+    """
+    if not opportunity_name:
+        return None
+    try:
+        from urllib.parse import parse_qs, quote, urlsplit
+
+        from alkhora_erp import nextcloud_mirror as nm
+
+        row = frappe.db.get_value("Opportunity", opportunity_name, [nm.RFQ_FIELD, nm.IMPORT_FIELD], as_dict=True) or {}
+        url = (row.get(nm.RFQ_FIELD) or "").strip()
+        sub = nm.SOURCE_SUBFOLDER if url else ""
+        url = url or (row.get(nm.IMPORT_FIELD) or "").strip()
+        if not url:
+            return None
+        parts = urlsplit(url)
+        folder = (parse_qs(parts.query).get("dir") or [""])[0].rstrip("/")
+        if not folder:
+            return url
+        path = folder + ("/" + sub if sub else "")
+        return f"{parts.scheme}://{parts.netloc}{parts.path}?dir={quote(path)}"
+    except Exception:
+        return None
+
+
 def _role_users(role_name):
     if not role_name:
         return []
@@ -1245,6 +1274,8 @@ def notify_buyer_message_digest(
                 a["included_in_email"] = True
                 a["size_bytes"] = len(raw)
 
+    docs_link = _nextcloud_docs_link(opportunity_name)
+
     def _render_message(m):
         subject = escape_html(m.get("subject") or "(no subject)")
         sender = escape_html(m.get("sender") or "buyer")
@@ -1261,6 +1292,16 @@ def notify_buyer_message_digest(
                 if a.get("included_in_email") is True:
                     size_kb = int((a.get("size_bytes") or 0) / 1024) or 1
                     items.append('<li>📎 <span style="font-weight:500;">' + fn + '</span> <span style="color:#9ca3af;font-size:11px;">· ' + str(size_kb) + ' KB · attached to this email</span></li>')
+                elif docs_link:
+                    # Too big for email: the same file is on the Opportunity, and so in its Nextcloud folder
+                    # (Ahmed, 2026-12-17). Name it as Nextcloud does, so it can be found there.
+                    size = a.get("size_bytes") or 0
+                    size_txt = (" · %.1f MB" % (size / 1048576)) if size else ""
+                    nc_name = a.get("nextcloud_name") or a.get("filename") or "attachment"
+                    items.append('<li>📎 <span style="font-weight:500;">' + fn + '</span> <span style="color:#9ca3af;font-size:11px;">'
+                                 + size_txt + ' · too big to email</span><br><a href="' + escape_html(docs_link)
+                                 + '" style="color:#0070f2;font-size:12px;">Open in Nextcloud</a> <span style="color:#9ca3af;font-size:11px;">as “'
+                                 + escape_html(nc_name) + '”</span></li>')
                 else:
                     items.append('<li>📎 <span style="font-weight:500;">' + fn + '</span> <span style="color:#9ca3af;font-size:11px;">· fetch from Tender Hub (not attached)</span></li>')
             att_html = ('<div style="margin-top:10px;font-size:12px;color:#374151;">'
