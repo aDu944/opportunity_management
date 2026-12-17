@@ -1438,16 +1438,19 @@ def approve_leave_via_email(name=None, action=None, user=None, exp=None, token=N
     )
 
     def _page(title, msg, ok):
-        color = "green" if ok else "red"
+        # ok: True = done (green), False = failed (red), None = nothing to do (amber)
+        ink, mark, color = {True: ("#2E7D32", "✓", "green"),
+                            False: ("#C62828", "✗", "red"),
+                            None: ("#B26A00", "!", "orange")}[ok]
         html = (
-            f"<div style='max-width:420px;margin:40px auto;text-align:center;"
+            f"<div style='max-width:440px;margin:40px auto;text-align:center;"
             f"font-family:-apple-system,Segoe UI,sans-serif'>"
             f"<div style='width:72px;height:72px;margin:0 auto 16px;"
-            f"background:{'#2E7D32' if ok else '#C62828'};color:white;"
+            f"background:{ink};color:white;"
             f"font-size:36px;border-radius:50%;display:flex;align-items:center;"
-            f"justify-content:center'>{'✓' if ok else '✗'}</div>"
-            f"<h2 style='color:{'#2E7D32' if ok else '#C62828'};margin:0 0 8px'>"
-            f"{title}</h2><p style='color:#555;font-size:15px'>{msg}</p></div>"
+            f"justify-content:center'>{mark}</div>"
+            f"<h2 style='color:{ink};margin:0 0 8px'>"
+            f"{title}</h2><p style='color:#555;font-size:15px;line-height:1.5'>{msg}</p></div>"
         )
         frappe.respond_as_web_page(title, html, indicator_color=color)
 
@@ -1480,14 +1483,37 @@ def approve_leave_via_email(name=None, action=None, user=None, exp=None, token=N
         return _page("Not Found", "This leave application no longer exists.",
                      ok=False)
 
-    current_status = frappe.db.get_value("Leave Application", name, "status")
-    new_status = "Approved" if action == "approve" else "Rejected"
-    emp_name = frappe.db.get_value("Leave Application", name, "employee_name") or name
+    from frappe.utils import escape_html
 
-    if current_status == new_status:
-        return _page(f"Already {new_status}",
-                     f"This leave request for {emp_name} was already "
-                     f"{new_status.lower()}.", ok=True)
+    cur = frappe.db.get_value(
+        "Leave Application", name,
+        ["status", "docstatus", "leave_approver", "modified_by", "modified", "employee_name"],
+        as_dict=True)
+    new_status = "Approved" if action == "approve" else "Rejected"
+    emp_name = escape_html(cur.employee_name or name)
+
+    # Someone already decided - possibly another approver from their own copy of the
+    # email. Say who and when instead of acting again (Ahmed, 2026-12-17).
+    if cur.docstatus == 2:
+        return _page("Leave Cancelled",
+                     f"This leave request for <b>{emp_name}</b> was cancelled. "
+                     "Nothing was changed.", ok=None)
+    if cur.docstatus == 1 or cur.status in ("Approved", "Rejected"):
+        # The email and mobile paths set leave_approver to whoever acted; a leave
+        # submitted from the Desk keeps its assigned approver there, and the person who
+        # submitted it is the last modifier. No Version history is kept for this doctype.
+        decider = (cur.modified_by or cur.leave_approver) if cur.docstatus == 1 else cur.leave_approver
+        who = escape_html(frappe.db.get_value("User", decider, "full_name") or decider or "someone")
+        if decider and decider == user:
+            who += " (you)"
+        when = frappe.utils.format_datetime(cur.modified, "d MMM yyyy, h:mm a")
+        state = (cur.status or "decided").lower()
+        msg = (f"This leave request for <b>{emp_name}</b> was already <b>{state}</b> "
+               f"by <b>{who}</b> on {escape_html(when)}. Nothing was changed.")
+        if cur.status != new_status:
+            msg += (f"<br><br>Your {action} was not applied. To reverse the decision, "
+                    "cancel the leave in the ERP and amend it.")
+        return _page(f"Already {cur.status}", msg, ok=True if cur.status == new_status else None)
 
     # Go through the document lifecycle so the leave is actually SUBMITTED and
     # the ledger entry / attendance update happen. The employee notification is
