@@ -783,11 +783,11 @@ def notify_new_message(
     if not messages:
         return {"ok": False, "reason": "no messages"}
 
-    # To: responsible parties. Cc: their department managers + every O&G Manager
-    # (Tender Hub policy: all O&G managers see every message on a tender, regardless
+    # To: responsible parties. Cc: their department managers + everyone with the "O&G Tender Alerts" role
+    # (Tender Hub policy: that group sees every message on a tender, regardless
     # of doc.owner — particularly important for opps created via the API user).
     try:
-        og_managers = _role_users("O&G Manager")
+        og_managers = _role_users("O&G Tender Alerts")
     except Exception as e:
         og_managers = []
         frappe.logger().warning(f'notify_new_message O&G role lookup failed: {e}')
