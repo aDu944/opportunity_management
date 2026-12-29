@@ -6,6 +6,7 @@ Handles email alerts and FCM push notifications triggered by HR document events.
 import frappe
 from frappe.utils import format_datetime
 from opportunity_management.opportunity_management.late_checkin_pure import is_late_checkin_leave
+from opportunity_management.opportunity_management.time_off_pure import checkin_end_hour
 from opportunity_management.opportunity_management.notification_dispatcher import (
     enqueue_fcm,
     enqueue_fcm_to_employee,
@@ -384,6 +385,9 @@ def before_checkin_insert(doc, method=None):
     w = employee_afternoon_window(doc.employee, t.date(), end_h)
     if w:
         start_h, end_h = w["open_hour"], w["end_hour"]
+    elif h >= end_h:
+        from opportunity_management.opportunity_management.leave_application_override import approved_time_off
+        end_h = checkin_end_hour(end_h, approved_time_off(doc.employee, t.date()))
     if start_h <= h < end_h:
         return
 

@@ -1,6 +1,6 @@
 """
 What makes a Leave Application a late check-in. `api_checkin` files these by
-itself and has them approved on the spot, so the half day really leaves the
+itself and has them approved on the spot, so the time really leaves the
 employee's balance. Until 29 Dec 2026 submitting them failed every time (ERPNext
 refuses to submit one that is still "Open") and all 105 stayed drafts.
 

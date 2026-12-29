@@ -8,6 +8,7 @@ from frappe import _
 from frappe.utils import nowdate, getdate
 
 from opportunity_management.opportunity_management import checkin_exempt
+from opportunity_management.opportunity_management.time_off_pure import is_whole_day
 
 
 def _decide_leave(name, new_status, actor):
@@ -235,14 +236,14 @@ def get_todays_leave_status(user=None):
             "docstatus": 1,
             "from_date": ["<=", today],
             "to_date": [">=", today],
-            # A half day (a late check-in is one) still has a check-out: the
-            # app hides both buttons for whoever is "on leave".
-            "half_day": 0,
         },
-        fields=["name", "leave_type", "from_date", "to_date"],
+        fields=["name", "leave_type", "from_date", "to_date", "half_day",
+                "custom_from_time", "custom_to_time"],
         order_by="from_date desc",
-        limit=1,
     )
+    # The app hides Check in and Check out for whoever is "on leave"; a few
+    # hours off (a late check-in included) is still a working day.
+    row = [r for r in row if is_whole_day(r)]
     if not row:
         return {"on_leave": False, "checkin_exempt": exempt}
 

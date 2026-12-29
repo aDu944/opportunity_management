@@ -15,6 +15,7 @@ from frappe import _
 from frappe.utils import getdate, get_time, time_diff_in_hours, format_time
 
 from opportunity_management.opportunity_management.shift_window import employee_afternoon_window
+from opportunity_management.opportunity_management.time_off_pure import TIME_OFF_LEAVE
 
 
 # Default cutoff used when ESS Mobile Settings is missing values.
@@ -162,7 +163,8 @@ def _get_leaves(emp_ids, date):
 		  AND docstatus = 1
 		  AND %(date)s BETWEEN from_date AND to_date
 		  AND (half_day = 0 OR half_day IS NULL)
-	""", {"emps": tuple(emp_ids), "date": date}, as_dict=True)
+		  AND NOT (leave_type = %(time_off)s AND custom_from_time < custom_to_time)
+	""", {"emps": tuple(emp_ids), "date": date, "time_off": TIME_OFF_LEAVE}, as_dict=True)
 	return {r["employee"] for r in rows}
 
 

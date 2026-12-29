@@ -209,12 +209,20 @@ def _apply_shift_rules(cfg):
     from opportunity_management.opportunity_management.shift_window import (
         employee_afternoon_window, employee_for_user,
     )
+    from opportunity_management.opportunity_management.leave_application_override import approved_time_off
+    from opportunity_management.opportunity_management.time_off_pure import checkin_end_hour
     rules = cfg.get("rules")
     if not isinstance(rules, dict):
         return
-    w = employee_afternoon_window(employee_for_user(frappe.session.user),
-                                  company_end_hour=rules.get("checkin_window_end_hour"))
+    employee = employee_for_user(frappe.session.user)
+    w = employee_afternoon_window(employee, company_end_hour=rules.get("checkin_window_end_hour"))
     if not w:
+        # Off until noon today: Check in must still be there on arrival.
+        end_hour = rules.get("checkin_window_end_hour")
+        if employee and end_hour:
+            later = checkin_end_hour(end_hour, approved_time_off(employee, frappe.utils.today()))
+            if later != end_hour:
+                rules["checkin_window_end_hour"] = rules["late_checkin_cutoff_hour"] = later
         return
     rules["checkin_window_start_hour"] = w["open_hour"]
     rules["checkin_window_end_hour"] = w["end_hour"]

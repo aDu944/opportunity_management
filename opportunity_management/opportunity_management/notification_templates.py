@@ -18,6 +18,9 @@ deep-link straight to the doc.
 
 import frappe
 
+from opportunity_management.opportunity_management import time_off_pure as T_OFF
+from opportunity_management.opportunity_management.time_off_pure import TIME_OFF_LEAVE
+
 
 # ── Common helpers ────────────────────────────────────────────────────────────
 
@@ -31,19 +34,6 @@ def _creator_display(doc) -> str:
     return full or owner
 
 
-TIME_OFF_LEAVE = "Time-Off Leave - زمنية"
-
-
-def _hm(value):
-    """(hour, minute) from a Time value however it arrives: "14:00:00", a timedelta
-    ("14:00:00"), or at insert from the mobile app a full datetime string."""
-    import re
-
-    m = re.search(r"(\d{1,2}):(\d{2})(?::\d{2})?(?:\.\d+)?\s*$", str(value or "").strip()) \
-        or re.search(r"(\d{1,2}):(\d{2})", str(value or ""))
-    return (int(m.group(1)) % 24, int(m.group(2))) if m else None
-
-
 def _clock(hm) -> str:
     return f"{hm[0] % 12 or 12}:{hm[1]:02d} {'AM' if hm[0] < 12 else 'PM'}"
 
@@ -51,19 +41,15 @@ def _clock(hm) -> str:
 def time_off_span(doc):
     """'2:00 PM – 4:00 PM · 2 h' for a Time-Off leave with both times, else None.
 
-    The day count ERPNext stores on these (1 or 0.5) says nothing about how long the
+    The day count ERPNext stores on these says nothing about how long the
     employee is out; the times do (Ahmed, 2026-12-17)."""
     if doc.get("leave_type") != TIME_OFF_LEAVE:
         return None
-    start, end = _hm(doc.get("custom_from_time")), _hm(doc.get("custom_to_time"))
+    start, end = T_OFF.hm(doc.get("custom_from_time")), T_OFF.hm(doc.get("custom_to_time"))
     if not start or not end:
         return None
-    span = f"{_clock(start)} – {_clock(end)}"
-    minutes = (end[0] * 60 + end[1]) - (start[0] * 60 + start[1])
-    if minutes > 0:
-        h, m = divmod(minutes, 60)
-        span += " · " + (f"{h} h" if h else "") + (" " if h and m else "") + (f"{m} min" if m else "")
-    return span
+    mins = (end[0] * 60 + end[1]) - (start[0] * 60 + start[1])
+    return f"{_clock(start)} – {_clock(end)}" + (" · " + T_OFF.duration(mins) if mins > 0 else "")
 
 
 def _by_line(doc) -> str:
@@ -253,12 +239,13 @@ def leave_approved(doc):
 
 
 def late_checkin_deducted(doc):
-    days = doc.get("total_leave_days") or 0.5
+    mins = T_OFF.minutes(doc)
+    cost = T_OFF.duration(mins) if mins else f"{doc.get('total_leave_days') or 0.5:g} day"
     return (
         "⏰ تأخير في الحضور • Late check-in",
         (
-            f"تم خصم {days:g} يوم من رصيد الإجازة الزمنية ليوم {doc.from_date}.\n"
-            f"{days:g} day of time off was deducted for {doc.from_date}."
+            f"تم خصم {cost} من رصيد الإجازة الزمنية ليوم {doc.from_date}.\n"
+            f"{cost} of time off was deducted for {doc.from_date}."
         ),
         {"doctype": "Leave Application", "name": doc.name, "screen": "leave"},
     )

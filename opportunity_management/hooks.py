@@ -160,6 +160,8 @@ override_whitelisted_methods = {
 # with a `custom_payload` marker; everything else is `super()` untouched.
 override_doctype_class = {
     "WhatsApp Message": "opportunity_management.opportunity_management.whatsapp_message_override.WhatsAppMessage",
+    # Time-Off is charged by the hour (3 h = 1); other leave types unchanged.
+    "Leave Application": "opportunity_management.opportunity_management.leave_application_override.LeaveApplication",
 }
 # ============================================================================
 # Permission Hooks

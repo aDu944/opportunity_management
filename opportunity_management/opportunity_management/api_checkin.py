@@ -244,7 +244,7 @@ def _create_offline_checkin(employee, log_type, time, latitude=None, longitude=N
 
 @frappe.whitelist()
 def submit_late_checkin_leave(employee, checkin_time=None):
-    """Deduct half a day of Time-Off Leave for a late check-in.
+    """Deduct a late check-in from the Time-Off balance, by the minute.
 
     Files the leave from 09:00 to the check-in time and approves it at once, on
     the day of the check-in (an offline punch can arrive the next day). With no
