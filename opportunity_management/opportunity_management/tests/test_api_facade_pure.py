@@ -19,6 +19,7 @@ PKG = "opportunity_management.opportunity_management"
 
 ENDPOINTS = """
 act_on_leave close_opportunity_todo create_offline_checkin delete_leave_application
+delete_notification
 get_account_ledger get_available_teams get_bank_balances get_employee_directory
 get_expense_categories get_kpi_by_employee get_kpi_by_team
 get_my_fcm_token get_my_opportunities get_my_punch_locations get_my_roles

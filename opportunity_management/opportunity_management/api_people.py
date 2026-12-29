@@ -144,3 +144,14 @@ def mark_notifications_as_read():
     """, frappe.session.user)
     frappe.db.commit()
     return {"status": "ok"}
+
+
+@frappe.whitelist(methods=["POST"])
+def delete_notification(name):
+    """Delete one of the current user's own notifications.
+
+    Staff only have read access to Notification Log, so the app cannot use
+    /api/resource. Someone else's row is left alone, not reported.
+    """
+    frappe.db.delete("Notification Log", {"name": str(name), "for_user": frappe.session.user})
+    return {"status": "ok"}

@@ -84,6 +84,7 @@ from opportunity_management.opportunity_management.api_people import (  # noqa: 
     get_my_fcm_token,
     register_fcm_token,
     mark_notifications_as_read,
+    delete_notification,
     get_employee_directory,
 )
 from opportunity_management.opportunity_management.api_finance import (  # noqa: F401
