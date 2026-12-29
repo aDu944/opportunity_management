@@ -235,6 +235,9 @@ def get_todays_leave_status(user=None):
             "docstatus": 1,
             "from_date": ["<=", today],
             "to_date": [">=", today],
+            # A half day (a late check-in is one) still has a check-out: the
+            # app hides both buttons for whoever is "on leave".
+            "half_day": 0,
         },
         fields=["name", "leave_type", "from_date", "to_date"],
         order_by="from_date desc",

@@ -7,6 +7,8 @@ import frappe
 from frappe import _
 
 from opportunity_management.opportunity_management import checkin_exempt
+from opportunity_management.opportunity_management.api_leave import _decide_leave
+from opportunity_management.opportunity_management.late_checkin_pure import PREFIX as LATE_CHECKIN, may_file_for
 
 
 @frappe.whitelist()
@@ -75,9 +77,6 @@ def submit_missed_checkin_leave(user=None):
     now_dt = frappe.utils.now_datetime()
     checkin = _record_missed_checkin_punch(emp_id, now_dt)
     # Reuse the same server-side path as the auto-late flow.
-    from opportunity_management.opportunity_management.api import (
-        submit_late_checkin_leave,
-    )
     result = submit_late_checkin_leave(emp_id, str(now_dt))
     if checkin:
         result = dict(result or {})
@@ -245,15 +244,18 @@ def _create_offline_checkin(employee, log_type, time, latitude=None, longitude=N
 
 @frappe.whitelist()
 def submit_late_checkin_leave(employee, checkin_time=None):
-    """Auto-submit a Time-Off Leave for a late check-in (9:15:01–9:59:59).
-    Records the time range: from 09:00:00 to the actual check-in time.
-    If the employee has remaining balance, uses Time-Off Leave type.
-    If balance is exhausted, submits the same type — ERPNext will mark it as LWP.
+    """Deduct half a day of Time-Off Leave for a late check-in.
+
+    Files the leave from 09:00 to the check-in time and approves it at once, on
+    the day of the check-in (an offline punch can arrive the next day). With no
+    balance left ERPNext refuses, nothing is deducted and the status says so.
     Check-in-exempt employees get {"skipped": "exempt"} and no leave.
     """
+    if not may_file_for(frappe.db.get_value("Employee", employee, "user_id"),
+                        frappe.session.user, frappe.get_roles(frappe.session.user)):
+        frappe.throw(_("You can only record your own late check-in."), frappe.PermissionError)
     if checkin_exempt.is_exempt_employee(employee):
         return {"skipped": "exempt"}
-    today = frappe.utils.today()
     # Default leave type can be overridden via ESS Mobile Settings → Attendance.
     leave_type = "Time-Off Leave - زمنية"
     try:
@@ -317,39 +319,17 @@ def submit_late_checkin_leave(employee, checkin_time=None):
             ).format(f"{cutoff_h:02d}"),
         }
 
-    # Avoid duplicate: if a leave already exists for today, skip
+    day = str(t.date())
+    # Avoid duplicate: if a leave already exists for that day, skip
     existing = frappe.db.exists("Leave Application", {
         "employee": employee,
-        "from_date": today,
-        "to_date": today,
+        "from_date": day,
+        "to_date": day,
         "leave_type": leave_type,
         "docstatus": ["!=", 2],
     })
     if existing:
         return {"status": "already_exists", "leave": existing}
-
-    # Check remaining balance
-    try:
-        from hrms.hr.doctype.leave_application.leave_application import get_leave_balance_on
-        balance = get_leave_balance_on(employee, leave_type, today)
-    except Exception:
-        # Fallback balance calculation
-        allocated = frappe.db.get_value(
-            "Leave Allocation",
-            {"employee": employee, "leave_type": leave_type, "docstatus": 1},
-            "total_leaves_allocated",
-        ) or 0
-        used = frappe.db.count(
-            "Leave Application",
-            {"employee": employee, "leave_type": leave_type, "docstatus": 1},
-        )
-        balance = float(allocated) - float(used)
-
-    description = (
-        "Auto-submitted: late check-in"
-        if balance > 0
-        else "Auto-submitted: late check-in (balance exhausted — half-day deduction)"
-    )
 
     # The app sends a full datetime; the field is a Time. Store HH:MM:SS so
     # nothing downstream (the HR email among them) sees a date in it.
@@ -363,21 +343,33 @@ def submit_late_checkin_leave(employee, checkin_time=None):
         "doctype": "Leave Application",
         "employee": employee,
         "leave_type": leave_type,
-        "from_date": today,
-        "to_date": today,
+        "from_date": day,
+        "to_date": day,
         "half_day": 1,
-        "half_day_date": today,
+        "half_day_date": day,
         "custom_from_time": "09:00:00",
         "custom_to_time": to_time,
-        "description": description,
+        "description": LATE_CHECKIN,
         "status": "Open",
     })
-    doc.insert(ignore_permissions=True)
-    doc.submit()
-    frappe.db.commit()
+    from hrms.hr.doctype.leave_application.leave_application import InsufficientLeaveBalanceError
 
-    status = "time_off_leave" if balance > 0 else "half_day_deduction"
-    return {"status": status, "leave": doc.name, "balance_before": balance}
+    try:
+        doc.insert(ignore_permissions=True)
+    except InsufficientLeaveBalanceError:
+        frappe.clear_messages()
+        return {"status": "no_balance"}
+    frappe.db.commit()  # if approving fails, HR still has the request
+    # Approved by the system, not by the employee whose session this is.
+    try:
+        _decide_leave(doc.name, "Approved", "Administrator")
+    except Exception:
+        # Left waiting in HR's approvals rather than lost.
+        frappe.db.rollback()
+        frappe.log_error(title="Late check-in not deducted",
+                         message=f"{doc.name}\n{frappe.get_traceback()}")
+        return {"status": "pending", "leave": doc.name}
+    return {"status": "deducted", "leave": doc.name}
 
 
 @frappe.whitelist()

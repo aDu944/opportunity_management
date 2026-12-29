@@ -17,6 +17,7 @@ transaction (`try/except` around each user).
 import frappe
 
 from opportunity_management.opportunity_management import notification_templates as T
+from opportunity_management.opportunity_management.late_checkin_pure import is_late_checkin_leave
 from opportunity_management.opportunity_management.notification_dispatcher import (
     enqueue_fcm_to_user,
 )
@@ -243,6 +244,8 @@ def on_payment_entry_submit_broadcast(doc, method=None):
 
 def on_leave_application_insert_notify_approver(doc, method=None):
     """New leave request → notify the assigned leave_approver."""
+    if is_late_checkin_leave(doc):  # decided already, nothing to approve
+        return
     approver = doc.get("leave_approver")
     if not approver:
         return

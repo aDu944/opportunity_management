@@ -231,7 +231,9 @@ def leave_request_created(doc):
     return (
         "🗓 طلب إجازة جديد • New Leave Request",
         f"{ar}\n{en}" + _by_line(doc),
-        {"doctype": "Leave Application", "name": doc.name, "screen": "leave"},
+        # To the approver: the list with Approve / Reject, not their own leave.
+        {"doctype": "Leave Application", "name": doc.name, "screen": "approvals",
+         "kind": "request"},
     )
 
 
@@ -246,6 +248,18 @@ def leave_approved(doc):
     return (
         "✅ تم القبول على إجازتك",
         body + _by_line(doc),
+        {"doctype": "Leave Application", "name": doc.name, "screen": "leave"},
+    )
+
+
+def late_checkin_deducted(doc):
+    days = doc.get("total_leave_days") or 0.5
+    return (
+        "⏰ تأخير في الحضور • Late check-in",
+        (
+            f"تم خصم {days:g} يوم من رصيد الإجازة الزمنية ليوم {doc.from_date}.\n"
+            f"{days:g} day of time off was deducted for {doc.from_date}."
+        ),
         {"doctype": "Leave Application", "name": doc.name, "screen": "leave"},
     )
 
@@ -273,7 +287,7 @@ def expense_claim_created(doc):
             f"{emp_name} — {amt}\n"
             f"{emp_name} submitted an expense of {amt}"
         ) + _by_line(doc),
-        {"doctype": "Expense Claim", "name": doc.name, "screen": "expenses"},
+        {"doctype": "Expense Claim", "name": doc.name, "screen": "expenses", "kind": "request"},
     )
 
 
@@ -315,7 +329,10 @@ def task_assigned(doc):
     return (
         "📌 مهمة جديدة • New Task",
         subject + _by_line(doc),
-        {"doctype": "ToDo", "name": doc.name},
+        # The app opens what the task is about.
+        {"doctype": "ToDo", "name": doc.name,
+         "reference_doctype": doc.get("reference_type") or "",
+         "reference_name": doc.get("reference_name") or ""},
     )
 
 

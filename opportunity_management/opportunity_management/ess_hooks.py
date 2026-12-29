@@ -5,6 +5,7 @@ Handles email alerts and FCM push notifications triggered by HR document events.
 
 import frappe
 from frappe.utils import format_datetime
+from opportunity_management.opportunity_management.late_checkin_pure import is_late_checkin_leave
 from opportunity_management.opportunity_management.notification_dispatcher import (
     enqueue_fcm,
     enqueue_fcm_to_employee,
@@ -77,7 +78,7 @@ def on_leave_application_insert(doc, method=None):
 
     from opportunity_management.opportunity_management import email_design as D
 
-    is_late_checkin = (doc.description or "").startswith("Auto-submitted: late check-in")
+    is_late_checkin = is_late_checkin_leave(doc)
     view_link = f"{frappe.utils.get_url()}/app/leave-application/{doc.name}"
     exp = int((frappe.utils.now_datetime() + timedelta(days=14)).timestamp())
 
@@ -208,6 +209,12 @@ def on_leave_application_update(doc, method=None):
     employee_user = frappe.db.get_value("Employee", employee_id, "user_id")
 
     from opportunity_management.opportunity_management import notification_templates as T
+
+    if is_late_checkin_leave(doc):
+        # Nobody asked for this leave, so no "your leave is approved" mail.
+        title, body, data = T.late_checkin_deducted(doc)
+        enqueue_fcm_to_employee(employee_id, title=title, body=body, data=data)
+        return
 
     if status == "Approved":
         fcm_title, fcm_body, fcm_data = T.leave_approved(doc)
