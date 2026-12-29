@@ -1983,23 +1983,6 @@ def submit_late_checkin_leave(employee, checkin_time=None):
     actual_minutes = t.hour * 60 + t.minute + (1 if t.second > 0 else 0)
     if actual_minutes <= on_time_minutes:
         return {"status": "on_time", "cutoff": f"{expected_h:02d}:{threshold_m:02d}"}
-    # Hard stop. Past this hour the day is absent, not late — filing a
-    # half-day Time-Off would understate it. The mobile app hides the late
-    # check-in button at the same hour and offers Apply for Leave instead,
-    # but the rule is enforced here so it holds for any caller.
-    try:
-        cutoff_h = int((s.get("late_checkin_cutoff_hour") if s else None) or 12)
-    except (TypeError, ValueError):
-        cutoff_h = 12
-    if cutoff_h and t.hour >= cutoff_h:
-        return {
-            "status": "too_late",
-            "cutoff_hour": cutoff_h,
-            "message": _(
-                "Check-in closed at {0}:00. Today counts as absent \u2014 "
-                "please apply for leave instead."
-            ).format(f"{cutoff_h:02d}"),
-        }
 
     # Hard stop. Past this hour the day is absent, not late — filing a
     # half-day Time-Off would understate it. The mobile app hides the late

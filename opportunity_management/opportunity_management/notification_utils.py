@@ -1122,7 +1122,6 @@ def _is_invalid_email(addr: str) -> bool:
 
 def _strip_addrs_from_to_header(message, blocked_addrs):
     """Remove specific email addresses from the visible 'To:' header in a MIME message."""
-    import re
     blocked_lower = {a.lower() for a in blocked_addrs}
 
     def _replace(match):
@@ -1149,8 +1148,6 @@ def _strip_addrs_from_to_header(message, blocked_addrs):
 
 def _set_reply_to_header(message, value):
     """Replace the Reply-To header in a MIME message, or add one after From."""
-    import re
-
     if re.search(r"^Reply-To:", message, flags=re.MULTILINE):
         return re.sub(
             r"^Reply-To:\s*([^\r\n]+(?:\r?\n[ \t]+[^\r\n]+)*)",
@@ -1170,8 +1167,6 @@ def _set_reply_to_header(message, value):
 
 def _addresses_in_header(message, header):
     """The bare email addresses listed in one MIME header."""
-    import re
-
     m = re.search(
         r"^%s:\s*([^\r\n]+(?:\r?\n[ \t]+[^\r\n]+)*)" % header,
         message,
