@@ -76,6 +76,7 @@ def webhook():
     data = frappe.local.form_dict
     try:
         dropped = _dedupe_messages(data)
+        _rescue().drop_idless_context(data)
         _coerce_unsupported(data)
         if dropped and not _has_payload(data):
             # Everything in this delivery was a retry we already stored.
@@ -101,11 +102,11 @@ def webhook():
     try:
         return _delegate(data)
     except Exception:
-        # Return 200 regardless: the raw payload is already persisted in
-        # `WhatsApp Notification Log` by the original handler, and a non-200
-        # makes Meta retry the same delivery for hours.
+        # Return 200 regardless: a non-200 makes Meta retry for hours.
         frappe.log_error(frappe.get_traceback(), "WhatsApp webhook: delegation failed")
         return "ok"
+    finally:
+        _rescue().rescue(data)  # store any message upstream did not
 
 
 def _retryable_errors():
@@ -308,9 +309,13 @@ def _drop_foreign_statuses(data) -> int:
     return filter_statuses(data, ids - unknown)
 
 
+def _rescue():
+    from opportunity_management.opportunity_management import whatsapp_rescue
+    return whatsapp_rescue
+
+
 def _external():
     from opportunity_management.opportunity_management import external_replies
-
     return external_replies
 
 

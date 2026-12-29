@@ -4,6 +4,7 @@ Phones and hooks call these by their `api.<name>` path; see api.py.
 """
 
 import frappe
+from frappe import _
 
 
 @frappe.whitelist()
@@ -155,3 +156,58 @@ def delete_notification(name):
     """
     frappe.db.delete("Notification Log", {"name": str(name), "for_user": frappe.session.user})
     return {"status": "ok"}
+
+
+# ── my own Employee record ───────────────────────────────────────────────────
+# Only the "Employee Self Service" and HR roles may write Employee, and a third
+# of the staff have neither, so /api/resource/Employee refused their changes.
+
+PHOTO_TYPES = {"jpg": b"\xff\xd8\xff", "png": b"\x89PNG\r\n\x1a\n"}
+MAX_PHOTO_BYTES = 5 * 1024 * 1024
+
+
+def _my_employee():
+    name = frappe.db.get_value("Employee", {"user_id": frappe.session.user, "status": "Active"}, "name")
+    if not name:
+        frappe.throw(_("No employee record is linked to your account"))
+    return frappe.get_doc("Employee", name)
+
+
+@frappe.whitelist(methods=["POST"])
+def update_my_profile(cell_number=None, personal_email=None, gender=None, blood_group=None, date_of_birth=None):
+    """Save the profile fields the app lets people edit, on their own record.
+    A field that is not sent is left alone; an empty one is cleared."""
+    sent = {"cell_number": cell_number, "personal_email": personal_email, "gender": gender,
+            "blood_group": blood_group, "date_of_birth": date_of_birth}
+    employee = _my_employee()
+    for field, value in sent.items():
+        if value is not None:
+            employee.set(field, str(value).strip() or None)
+    employee.save(ignore_permissions=True)
+    return {"status": "ok"}
+
+
+def photo_extension(content):
+    """"jpg" / "png" from the bytes themselves, else None."""
+    return next((ext for ext, magic in PHOTO_TYPES.items() if (content or b"").startswith(magic)), None)
+
+
+@frappe.whitelist(methods=["POST"])
+def set_my_photo():
+    """Replace the caller's own photo with the uploaded `file`."""
+    employee = _my_employee()
+    upload = frappe.request.files.get("file") if frappe.request else None
+    content = upload.stream.read(MAX_PHOTO_BYTES + 1) if upload else b""
+    extension = photo_extension(content)
+    if not extension:
+        frappe.throw(_("Choose a JPG or PNG photo"))
+    if len(content) > MAX_PHOTO_BYTES:
+        frappe.throw(_("The photo is too large"))
+    photo = frappe.get_doc({
+        "doctype": "File", "file_name": "{0}-photo.{1}".format(employee.name, extension),
+        "attached_to_doctype": "Employee", "attached_to_name": employee.name,
+        "attached_to_field": "image", "is_private": 0, "content": content,
+    }).save(ignore_permissions=True)
+    employee.image = photo.file_url
+    employee.save(ignore_permissions=True)
+    return {"file_url": photo.file_url}

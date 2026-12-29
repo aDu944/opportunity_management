@@ -380,9 +380,15 @@ def _create_lead(conv, fields):
     from opportunity_management.opportunity_management import whatsapp_crm
     from opportunity_management.opportunity_management.whatsapp_api_crm import insert_lead_for_conversation
 
+    # ERPNext refuses a second Lead with the same email: keep the customer's
+    # Lead without it and tell staff, since anyone can type any address.
+    email = (fields.get("email_id") or "").strip()
+    taken = frappe.db.get_value("Lead", {"email_id": email}, "name") if email else None
+    if taken:
+        _note(conv, "{0} is already the email of Lead {1}; saved without it here.".format(email, taken))
     lead = insert_lead_for_conversation(
         conv, lead_name=fields.get("lead_name"), company_name=fields.get("company_name"),
-        email_id=fields.get("email_id"), source=OP.lead_source_for_channel(IC.conv_channel(conv)),
+        email_id=None if taken else email, source=OP.lead_source_for_channel(IC.conv_channel(conv)),
         extra={"custom_abr": OP.WA_ABR}, mobile_no=fields.get("mobile_no"), city=fields.get("city"),
     )
     whatsapp_crm.link_conversation_to_crm(conv, "Lead", lead.name)

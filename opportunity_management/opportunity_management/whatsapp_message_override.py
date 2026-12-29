@@ -59,8 +59,14 @@ class WhatsAppMessage(Upstream):
             return parent() if parent else None
 
     def create_whatsapp_profile(self):
-        if not _is_messenger(self):
+        if _is_messenger(self):
+            return None
+        try:
             return super().create_whatsapp_profile()
+        except frappe.UniqueValidationError:
+            # Two first messages at once: the other request made the profile.
+            # Only the profile insert failed, so the message is still saved.
+            frappe.clear_last_message()
 
     def update_profile_name(self):
         if not _is_messenger(self):
