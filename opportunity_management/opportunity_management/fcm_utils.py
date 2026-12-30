@@ -84,8 +84,9 @@ def _get_app():
         return None
 
 
-def _create_notification_log(user: str, title: str, body: str) -> None:
-    """Write a Notification Log entry so the employee sees it in-app."""
+def _create_notification_log(user: str, title: str, body: str):
+    """Write a Notification Log entry so the employee sees it in-app.
+    Returns its name (None if it could not be written)."""
     try:
         doc = frappe.get_doc({
             "doctype": "Notification Log",
@@ -100,6 +101,7 @@ def _create_notification_log(user: str, title: str, body: str) -> None:
         doc.flags.from_fcm_send = True
         doc.insert(ignore_permissions=True)
         frappe.db.commit()
+        return doc.name
     except Exception as e:
         frappe.log_error(title="FCM Notification Log Error", message=str(e))
 
@@ -155,12 +157,8 @@ def _build_naked_app():
 
 
 def _unread_badge_for_token(token: str) -> int:
-    """Best-effort: return the number of unread Notification Logs for the
-    user this token belongs to. Used as the iOS badge value so the badge
-    always matches what the user sees in the in-app notifications list.
-
-    Returns 1 as a safe fallback if the lookup fails — never returns 0 for
-    a fresh push because that would tell iOS to clear the badge."""
+    """The token owner's badge number (see `notification_badge`). At least 1:
+    a 0 on a fresh push would clear the badge."""
     try:
         user = frappe.db.sql(
             """
@@ -173,13 +171,9 @@ def _unread_badge_for_token(token: str) -> int:
         email = user[0][0] if user and user[0][0] else _device_user(token)
         if not email:
             return 1
-        count = frappe.db.count(
-            "Notification Log",
-            {"for_user": email, "read": 0},
-        )
-        # We're about to add one more Notification Log (via _create_notification_log)
-        # so include it in the badge preemptively.
-        return int(count) + 1
+        from opportunity_management.opportunity_management.notification_badge import unseen_count
+
+        return max(1, unseen_count(email))
     except Exception:
         return 1
 
@@ -312,10 +306,7 @@ def _send_fcm_result(token, title, body, data=None, platform=None):
             },
             "apns": {
                 "payload": {
-                    # `badge` here SETS iOS badge to that exact number — no
-                    # accumulation. Using the user's unread notification
-                    # count makes the badge a meaningful indicator instead
-                    # of a stale value from a random earlier push.
+                    # `badge` SETS the icon to this number, no accumulation.
                     "aps": {"sound": "bell.caf", "badge": badge},
                 },
             },
@@ -417,15 +408,26 @@ def _disable_device(name: str, error: str) -> None:
 def _fan_out(user, primary_token, title, body, data) -> bool:
     """Send to the Employee's own token (if any) plus every enabled device of
     `user`, each token once. True if any send succeeded. Only device rows are
-    ever disabled on a dead-token response — never Employee.custom_fcm_token."""
+    ever disabled on a dead-token response — never Employee.custom_fcm_token.
+
+    The in-app row is written first, so the badge in the push and the count
+    the app reads when it arrives both include it. It is taken back when no
+    device got the push."""
     from opportunity_management.opportunity_management.fcm_webpush import merge_targets
 
+    targets = merge_targets(primary_token, _enabled_devices(user))
+    if not targets:
+        return False
+    log = _create_notification_log(user, title, body) if user else None
     any_ok = False
-    for target in merge_targets(primary_token, _enabled_devices(user)):
+    for target in targets:
         ok, bad, error = _send_fcm_result(target["token"], title, body, data, target["platform"])
         any_ok = any_ok or ok
         if not ok and bad and target["device"]:
             _disable_device(target["device"], error)
+    if log and not any_ok:
+        frappe.db.delete("Notification Log", {"name": log})
+        frappe.db.commit()
     return any_ok
 
 
@@ -434,11 +436,7 @@ def send_fcm_to_employee(employee_id: str, title: str, body: str, data: dict = N
     row = frappe.db.get_value("Employee", employee_id, ["custom_fcm_token", "user_id"], as_dict=True)
     if not row:
         return False
-    user = row.get("user_id")
-    ok = _fan_out(user, row.get("custom_fcm_token"), title, body, data)
-    if ok and user:
-        _create_notification_log(user, title, body)
-    return ok
+    return _fan_out(row.get("user_id"), row.get("custom_fcm_token"), title, body, data)
 
 
 def send_fcm_to_user(user_email: str, title: str, body: str, data: dict = None) -> bool:
@@ -449,7 +447,4 @@ def send_fcm_to_user(user_email: str, title: str, body: str, data: dict = None) 
     employee_id = frappe.db.get_value("Employee", {"user_id": user_email}, "name")
     if employee_id:
         return send_fcm_to_employee(employee_id, title, body, data)
-    ok = _fan_out(user_email, None, title, body, data)
-    if ok:
-        _create_notification_log(user_email, title, body)
-    return ok
+    return _fan_out(user_email, None, title, body, data)

@@ -89,6 +89,10 @@ from opportunity_management.opportunity_management.api_people import (  # noqa: 
     set_my_photo,
     get_employee_directory,
 )
+from opportunity_management.opportunity_management.notification_badge import (  # noqa: F401
+    get_notification_badge,
+    mark_notifications_seen,
+)
 from opportunity_management.opportunity_management.api_finance import (  # noqa: F401
     get_account_ledger,
     get_bank_balances,

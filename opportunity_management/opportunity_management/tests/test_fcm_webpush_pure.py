@@ -224,7 +224,14 @@ class TestFanOut(unittest.TestCase):
         self.saved = {k: getattr(fcm, k) for k in ("_enabled_devices", "_disable_device", "_create_notification_log")}
         fcm._enabled_devices = lambda user: list(self.devices.get(user, []))
         fcm._disable_device = lambda name, error: self.disabled.append(name)
-        fcm._create_notification_log = lambda user, title, body: self.logs.append(user)
+        self.removed = []
+
+        def create_log(user, title, body):
+            self.logs.append(user)
+            self.sent_before_log = len(_POSTED)
+            return "log-1"
+
+        fcm._create_notification_log = create_log
         self.frappe = sys.modules["frappe"]
         self.saved_db = self.frappe.db
         self.employees = {"EMP-1": {"custom_fcm_token": "phone", "user_id": "u@x"}}
@@ -237,7 +244,9 @@ class TestFanOut(unittest.TestCase):
                 return self.users.get(filters.get("user_id"))
             return self.employees.get(filters)
 
-        fcm.frappe.db = types.SimpleNamespace(get_value=get_value)
+        fcm.frappe.db = types.SimpleNamespace(
+            get_value=get_value, commit=lambda: None,
+            delete=lambda doctype, filters: self.removed.append((doctype, filters)))
 
     def tearDown(self):
         for k, v in self.saved.items():
@@ -250,7 +259,8 @@ class TestFanOut(unittest.TestCase):
     def test_employee_gets_phone_plus_web_once_each(self):
         self.assertTrue(fcm.send_fcm_to_employee("EMP-1", "T", "B", CONV))
         self.assertEqual(self.tokens(), [("phone", False), ("web1", True)])
-        self.assertEqual(self.logs, ["u@x"])
+        # Logged once, before the first push, so the badge counts it.
+        self.assertEqual((self.logs, self.sent_before_log, self.removed), (["u@x"], 0, []))
 
     def test_dead_web_token_disabled_phone_still_ok(self):
         _RESPONSES["web1"] = (404, "UNREGISTERED")
@@ -262,11 +272,12 @@ class TestFanOut(unittest.TestCase):
         self.assertTrue(fcm.send_fcm_to_employee("EMP-1", "T", "B", CONV))
         self.assertEqual(self.disabled, [])  # d2 shares the phone token: primary wins
 
-    def test_all_fail_no_log(self):
+    def test_all_fail_takes_the_log_back(self):
         _RESPONSES["phone"] = (500, "boom")
         _RESPONSES["web1"] = (500, "boom")
         self.assertFalse(fcm.send_fcm_to_employee("EMP-1", "T", "B", CONV))
-        self.assertEqual((self.logs, self.disabled), ([], []))
+        self.assertEqual(self.removed, [("Notification Log", {"name": "log-1"})])
+        self.assertEqual(self.disabled, [])
 
     def test_employee_without_phone_token_still_gets_web(self):
         self.employees["EMP-1"]["custom_fcm_token"] = None
@@ -282,7 +293,7 @@ class TestFanOut(unittest.TestCase):
     def test_user_with_nothing(self):
         self.assertFalse(fcm.send_fcm_to_user("nobody@x", "T", "B", CONV))
         self.assertFalse(fcm.send_fcm_to_user("", "T", "B", CONV))
-        self.assertEqual(_POSTED, [])
+        self.assertEqual((_POSTED, self.logs), ([], []))
 
     def test_unknown_employee(self):
         self.assertFalse(fcm.send_fcm_to_employee("EMP-404", "T", "B", CONV))

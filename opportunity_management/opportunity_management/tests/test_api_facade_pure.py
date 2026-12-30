@@ -16,10 +16,12 @@ import unittest
 _ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
 sys.path.insert(0, _ROOT)
 PKG = "opportunity_management.opportunity_management"
+MODULES = (PKG + ".api_", PKG + ".notification_badge")
 
 ENDPOINTS = """
 act_on_leave close_opportunity_todo create_offline_checkin delete_leave_application
 delete_notification update_my_profile set_my_photo
+get_notification_badge mark_notifications_seen
 get_account_ledger get_available_teams get_bank_balances get_employee_directory
 get_expense_categories get_kpi_by_employee get_kpi_by_team
 get_my_fcm_token get_my_opportunities get_my_punch_locations get_my_roles
@@ -75,10 +77,10 @@ class TestFacade(unittest.TestCase):
             self.assertIn(getattr(API, name), WHITELISTED, name)
 
     def test_nothing_extra_is_open_to_guests(self):
-        self.assertEqual({f.__name__ for f in GUESTS if f.__module__.startswith(PKG + ".api_")}, set(GUEST))
+        self.assertEqual({f.__name__ for f in GUESTS if f.__module__.startswith(MODULES)}, set(GUEST))
 
     def test_no_whitelisted_function_is_missing_from_the_list(self):
-        names = {f.__name__ for f in WHITELISTED if f.__module__.startswith(PKG + ".api_")}
+        names = {f.__name__ for f in WHITELISTED if f.__module__.startswith(MODULES)}
         self.assertEqual(names, set(ENDPOINTS + GUEST))
 
     def test_scheduled_jobs_resolve(self):
